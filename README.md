@@ -26,10 +26,12 @@ specify two file formats that could easily be converted.
 
 ## Dependencies
 
-This package requires an implementation of `msgpack`.  However, there
-are several implementation in Python.  During development, the
-`msgpack-python` package was used.  It is possible that other packages
-might work as well.
+This package requires Python 3.10 or later and the
+[`msgpack`](https://pypi.org/project/msgpack/) package (1.0 or later).
+Converting Dymola `dsres` files (`dsres2meld`) also needs `numpy` and
+`DyMat`.
+
+Files written by the original Python 2 implementation can still be read.
 
 ## The "Wall" Format
 

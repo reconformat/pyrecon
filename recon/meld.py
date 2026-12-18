@@ -1,16 +1,15 @@
-import sys
+import io
+import os
 
-from serial import BSONSerializer, MsgPackSerializer, UMsgPackSerializer
+from .serial import MsgPackSerializer
 
-from util import write_len, read_len, conv_len, parse_transform
+from .util import write_len, read_len, conv_len, parse_transform
 
-#DEFSER = BSONSerializer
 DEFSER = MsgPackSerializer
-#DEFSER = UMsgPackSerializer
 
 # This is a unique ID that every meld file starts with so
 # it can be identified/verified.
-MELD_ID = "recon:meld:v01"
+MELD_ID = b"recon:meld:v01"
 
 # Meld
 H_METADATA = "fmeta"
@@ -26,7 +25,10 @@ T_VMETADATA = "vmeta"
 
 # Variables
 V_INDEX = "i"
-V_INDHOLD = b'\x00\x00\x00\x00'
+# Placeholder for offsets/lengths until the data is written.  It is a
+# 4 character string so that it packs to 5 bytes (fixstr), the same size
+# as the uint32 that replaces it, which keeps the header from growing.
+V_INDHOLD = '\x00\x00\x00\x00'
 V_LENGTH = "l"
 V_TRANS = "t"
 
@@ -85,7 +87,7 @@ class MeldWriter(object):
         is created.
         """
         # If a file name is passed, open the file...in *binary* mode
-        if type(file)==str or type(file)==unicode:
+        if isinstance(file, (str, os.PathLike)):
             fp = open(file, "wb")
             self.shouldClose = True
         else:
@@ -174,19 +176,19 @@ class MeldWriter(object):
 
         # Binary encoding of header
         if self.verbose:
-            print "Header = "+str(self.header)
+            print("Header = "+str(self.header))
 
         # Header can never be compressed because it cannot
         # grow in size on subsequent rewrites
         bhead = self.ser.encode_obj(self.header, uncomp=True)
         blen = len(bhead)
         if self.verbose:
-            print "len(bhead) = "+str(blen)
+            print("len(bhead) = "+str(blen))
 
         if self.start==None:
             # If we have not written the header previously...
             if self.verbose:
-                print "Writing header for the first time"
+                print("Writing header for the first time")
             self.fp.write(MELD_ID)
             write_len(self.fp, blen)
             self.fp.write(bhead)
@@ -195,7 +197,7 @@ class MeldWriter(object):
         else:
             # If this is a rewrite of the header...
             if self.verbose:
-                print "Rewriting header"
+                print("Rewriting header")
             if blen>self.headlen: # pragma: no cover
                 raise IOError("Header length increased on rewrite")
             # Save where we are
@@ -217,8 +219,8 @@ class MeldWriter(object):
         bdata = self.ser.encode_obj(obj)
         blen = len(bdata)
         if self.verbose:
-            print "Binary data: "+str(repr(bdata))
-            print "Binary len: "+str(blen)
+            print("Binary data: "+str(repr(bdata)))
+            print("Binary len: "+str(blen))
         self.fp.write(bdata)
         return (base, blen)
 
@@ -230,8 +232,8 @@ class MeldWriter(object):
         bdata = self.ser.encode_vec(vec)
         blen = len(bdata)
         if self.verbose:
-            print "Binary data: "+str(repr(bdata))
-            print "Binary len: "+str(blen)
+            print("Binary data: "+str(repr(bdata)))
+            print("Binary len: "+str(blen))
         self.fp.write(bdata)
         return (base, blen)
 
@@ -397,15 +399,15 @@ class MeldTableWriter(object):
 
         # Get the header for this signal and fill in the index and length
         sighead = self.writer._signal_header(self.name, sig)
-        sighead[V_INDEX] = long(base)
-        sighead[V_LENGTH] = long(blen)
+        sighead[V_INDEX] = int(base)
+        sighead[V_LENGTH] = int(blen)
 
         # Any aliases associated with this signal can now have their
         # index and length filled in as well
         for alias in self.alias_map.get(sig, []):
             ahead = self.writer._signal_header(self.name, alias)
-            ahead[V_INDEX] = long(base)
-            ahead[V_LENGTH] = long(blen)
+            ahead[V_INDEX] = int(base)
+            ahead[V_LENGTH] = int(blen)
 
 class MeldObjectWriter(object):
     """
@@ -429,8 +431,8 @@ class MeldObjectWriter(object):
             raise WriteAfterClose("Object "+self.name+" is closed for writing")
 
         (base, blen) = self.writer._write_object(kwargs)
-        self.writer._object_header(self.name)[V_INDEX] = long(base)
-        self.writer._object_header(self.name)[V_LENGTH] = long(blen)
+        self.writer._object_header(self.name)[V_INDEX] = int(base)
+        self.writer._object_header(self.name)[V_LENGTH] = int(blen)
 
 class MeldReader(object):
     """
@@ -443,7 +445,7 @@ class MeldReader(object):
         """
 
         # If a file name is passed, open the file...in *binary* mode
-        if type(file)==str or type(file)==unicode:
+        if isinstance(file, (str, os.PathLike)):
             fp = open(file, "rb")
             self.shouldClose = True;
         else:
@@ -453,8 +455,7 @@ class MeldReader(object):
         # Note, the inmemory option didn't seem to make any difference
         # in my basic benchmarks
         if inmemory:
-            import StringIO
-            self.fp = StringIO.StringIO(fp.read())
+            self.fp = io.BytesIO(fp.read())
             # If we opened this file pointer, we don't need it anymore.
             if self.shouldClose:
                 fp.close()
@@ -478,9 +479,9 @@ class MeldReader(object):
         self.compression = self.header[H_COMP]
         self.ser = DEFSER(compress=self.compression)
         if self.verbose:
-            print "Compression: "+str(self.compression)
+            print("Compression: "+str(self.compression))
         if self.verbose:
-            print "Header = "+str(self.header)
+            print("Header = "+str(self.header))
 
     def __enter__(self):
         return self
@@ -525,7 +526,7 @@ class MeldReader(object):
         ret["header"] = self.headlen
         
         for table in self.tables():
-            signals = self.header[H_TABLES][table][T_INDICES].keys()
+            signals = list(self.header[H_TABLES][table][T_INDICES].keys())
             signal_map = {}
             tl = 0
             for signal in signals:
@@ -542,13 +543,13 @@ class MeldReader(object):
         """
         List of tables in this meld
         """
-        return self.header[H_TABLES].keys()
+        return list(self.header[H_TABLES].keys())
 
     def objects(self):
         """
         List of objects in this meld
         """
-        return self.header[H_OBJECTS].keys()
+        return list(self.header[H_OBJECTS].keys())
     def read_table(self, table):
         """
         Reads a table from the meld

@@ -7,3 +7,5 @@ build
 dist
 pyrecon.egg-info
 tests/test.wll
+__pycache__/
+.pytest_cache/

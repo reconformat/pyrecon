@@ -16,4 +16,4 @@ def extract_time():
 start = time.time()
 extract_time()
 end = time.time()
-print "Time: "+str(end-start)
+print("Time: "+str(end-start))

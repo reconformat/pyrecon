@@ -1,5 +1,5 @@
 from recon.wall import WallWriter, WallReader, FinalizedWall, NotFinalized
-from nose.tools import *
+from nose_compat import raises, assert_equals
 import os
 
 def write_wall(verbose=False):
@@ -50,27 +50,27 @@ def write_wall(verbose=False):
 def read_wall(verbose=False):
     wfile = os.path.join("test_output","sample.wll")
     with WallReader(wfile, verbose=verbose) as wall:
-        print "Objects:"
+        print("Objects:")
         for objname in wall.objects():
             obj = wall.read_object(objname)
-            print "  "+objname+" = "+str(obj)
+            print("  "+objname+" = "+str(obj))
             if objname=="obj1":
                 assert_equals(obj.metadata, {"xyz": "ABC"})
 
-        print "Tables:"
+        print("Tables:")
         for tabname in wall.tables():
             table = wall.read_table(tabname)
             assert_equals(table.metadata, {"model": "Foo"})
-            print "  "+tabname
+            print("  "+tabname)
 
             vs = table.variables() # For coverage
 
             for signal in table.signals():
-                print "    #"+signal+": "+str(table.data(signal))
+                print("    #"+signal+": "+str(table.data(signal)))
                 if signal=="time":
                     assert_equals(table.var_metadata[signal], {"units": "s"})
             for alias in table.aliases():
-                print "    @"+alias+": "+str(table.data(alias))
+                print("    @"+alias+": "+str(table.data(alias)))
                 if alias=="a":
                     assert_equals(table.var_metadata[alias], {"ax": "zed"})
 
