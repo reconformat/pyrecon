@@ -42,7 +42,8 @@ def test_wall_is_read_once():
     for v in t.variables():
         t.data(v)
     assert reader.read_object("o").data == {"step": 40}
-    assert fp.reads - before == 1
+    entries = 50 + 5  # rows, and field entries every 10 rows
+    assert fp.reads - before == 2 * entries  # one pass: a length and a body per entry
 
 
 def test_columns_are_independent_copies():

@@ -29,10 +29,15 @@ T_VMETADATA = "vmeta"
 
 # Variables
 V_INDEX = "i"
-# Placeholder for offsets/lengths until the data is written.  It is a
-# 4 character string so that it packs to 5 bytes (fixstr), the same size
-# as the uint32 that replaces it, which keeps the header from growing.
-V_INDHOLD = '\x00\x00\x00\x00'
+# Placeholders for offsets/lengths until the data is written (6.1).  A
+# 4-character string packs to 5 bytes (fixstr), the size of any integer
+# below 2**32; an 8-character string packs to 9 bytes, the size of a
+# uint64, for files that may reach 4 GiB.  Strings rather than integers, so
+# a reader of an interrupted file sees missing data, not an offset (6.4).
+V_INDHOLD = '\x00' * 4
+V_INDHOLD_LARGE = '\x00' * 8
+_PLACEHOLDERS = (V_INDHOLD, V_INDHOLD_LARGE)
+_UINT32_MAX = 2**32 - 1
 V_LENGTH = "l"
 V_TRANS = "t"
 
@@ -84,13 +89,18 @@ class WriteAfterClose(Exception):
 class MeldWriter(object):
     def __init__(self, file: FileArg, metadata: dict[str, Any] | None = None,
                  compression: bool = False, verbose: bool = False,
-                 single: bool = False) -> None:
+                 single: bool = False, large: bool = False) -> None:
         """
         This is the constructor for the meld writer.
 
         Floats are stored as float 64 unless single=True, which stores
         the data (columns and objects) as float 32.  The header, which
         holds the metadata, is always written at full precision.
+
+        large=True reserves room in the header for offsets of 4 GiB and
+        more (9 bytes each instead of 5, CLARIFICATIONS.md 6.1).  Without
+        it, writing data that would start beyond 4 GiB raises ValueError
+        before anything is written.
 
         Note: All metadata must be supplied at the time when the meld
         is created.
@@ -111,6 +121,8 @@ class MeldWriter(object):
         self._metadata = metadata
         self.ser = DEFSER(compress=self.compression, single=single)
         self.hser = DEFSER()  # header: never compressed, never narrowed
+        self.large = large
+        self.placeholder = V_INDHOLD_LARGE if large else V_INDHOLD
 
         # Everything after here is set when finalized
         self.defined = False
@@ -222,26 +234,34 @@ class MeldWriter(object):
             # Jump back to where we were when this function was called
             self.fp.seek(save)
 
-    def _write_object(self, obj):
+    def _check_size(self, base, blen, what):
+        if not self.large and (base > _UINT32_MAX or blen > _UINT32_MAX):
+            raise ValueError("Writing %s would put data beyond 4 GiB, which this meld's "
+                             "header has no room for; create the MeldWriter with large=True"
+                             % (what,))
+
+    def _write_object(self, obj, what="an object"):
         """
         Code to write an object to the stream
         """
         base = self.fp.tell()
         bdata = self.ser.encode_obj(obj)
         blen = len(bdata)
+        self._check_size(base, blen, what)
         if self.verbose:
             print("Binary data: "+str(repr(bdata)))
             print("Binary len: "+str(blen))
         self.fp.write(bdata)
         return (base, blen)
 
-    def _write_vector(self, vec):
+    def _write_vector(self, vec, what="a column"):
         """
         Code to write a vector of data to the stream
         """
         base = self.fp.tell()
         bdata = self.ser.encode_vec(vec)
         blen = len(bdata)
+        self._check_size(base, blen, what)
         if self.verbose:
             print("Binary data: "+str(repr(bdata)))
             print("Binary len: "+str(blen))
@@ -264,11 +284,11 @@ class MeldWriter(object):
             table = self.tables[tname]
             index = {} # var name -> header info
             for sig in table.signals:
-                index[sig] = {V_INDEX: V_INDHOLD,
-                              V_LENGTH: V_INDHOLD}
+                index[sig] = {V_INDEX: self.placeholder,
+                              V_LENGTH: self.placeholder}
             for alias in table.aliases:
-                index[alias] = {V_INDEX: V_INDHOLD,
-                                V_LENGTH: V_INDHOLD}
+                index[alias] = {V_INDEX: self.placeholder,
+                                V_LENGTH: self.placeholder}
                 if V_TRANS in table.aliases[alias]:
                     index[alias][V_TRANS] = table.aliases[alias][V_TRANS]
             theader = {T_VARIABLES: table.variables, T_INDICES: index}
@@ -278,7 +298,7 @@ class MeldWriter(object):
                 theader[T_VMETADATA] = table._vmd
             self.header[H_TABLES][tname] = theader
         for oname in self.objects:
-            oheader = {V_INDEX: V_INDHOLD, V_LENGTH: V_INDHOLD}
+            oheader = {V_INDEX: self.placeholder, V_LENGTH: self.placeholder}
             if self.objects[oname]:
                 oheader[O_METADATA] = self.objects[oname]
             self.header[H_OBJECTS][oname] = oheader
@@ -305,10 +325,10 @@ class MeldWriter(object):
         missing = []
         for table in self.tables:
             for signal in self.tables[table].signals:
-                if self._signal_header(table, signal)[V_INDEX]==V_INDHOLD:
+                if self._signal_header(table, signal)[V_INDEX] in _PLACEHOLDERS:
                     missing.append(table+"."+signal)
         for obj in self.objects:
-            if self._object_header(obj)[V_INDEX]==V_INDHOLD:
+            if self._object_header(obj)[V_INDEX] in _PLACEHOLDERS:
                 missing.append(obj)
         if len(missing)>0:
             raise MissingData("Data not written for: "+str(missing))
@@ -404,7 +424,7 @@ class MeldTableWriter(object):
             raise MeldNotFinalized("Meld must be finalized before writing data")
         if not sig in self.signals:
             raise NameError("Cannot write unknown signal "+sig+" to table")
-        if self.writer._signal_header(self.name, sig)[V_INDEX]!=V_INDHOLD:
+        if self.writer._signal_header(self.name, sig)[V_INDEX] not in _PLACEHOLDERS:
             raise WriteAfterClose("Signal "+sig+" has already been written")
         if not type(data)==list:
             raise ValueError("Data for signal "+sig+" must be a list")
@@ -422,7 +442,7 @@ class MeldTableWriter(object):
                                     (sig, str(val), str(type(val)), str(self._vtypes[sig])))
 
         # Write the data to disk and return the index and length
-        (base, blen) = self.writer._write_vector(data)
+        (base, blen) = self.writer._write_vector(data, "%s in table %s" % (sig, self.name))
 
         # Get the header for this signal and fill in the index and length
         sighead = self.writer._signal_header(self.name, sig)
@@ -454,10 +474,10 @@ class MeldObjectWriter(object):
         """
         if not self.writer.defined:
             raise MeldNotFinalized("Meld must be finalized before writing data")
-        if self.writer._object_header(self.name)[V_INDEX] != V_INDHOLD:
+        if self.writer._object_header(self.name)[V_INDEX] not in _PLACEHOLDERS:
             raise WriteAfterClose("Object "+self.name+" is closed for writing")
 
-        (base, blen) = self.writer._write_object(kwargs)
+        (base, blen) = self.writer._write_object(kwargs, "object " + self.name)
         self.writer._object_header(self.name)[V_INDEX] = int(base)
         self.writer._object_header(self.name)[V_LENGTH] = int(blen)
 

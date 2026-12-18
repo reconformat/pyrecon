@@ -64,13 +64,16 @@ python -m pytest tests/test_meld.py -k testCompressedValidMeld1
   (`ReconWarning`) and returns the base values untransformed (8.3).
 - `WallReader` stops at a truncated or undecodable entry with a `ReconWarning` and sets
   `truncated` (section 9). It reads all entries in one pass on the first data request and keeps
-  them (each table transposed into columns on first use), so memory is about the data's size;
+  them (each table transposed into columns on first use), so memory is about the decoded data's size (raw bytes are read entry by entry);
   `wall2meld` drops each table after writing it. `data(..., as_numpy=True)` on both readers.
 - Transforms check a column's set of types once and use a plain comprehension for numbers;
   booleans and other values take the per-value path.
-- Meld offset placeholders are a 4-character string (5 bytes, like a uint32), so files are limited
-  to 4 GiB (P6). The space a rewritten header no longer uses is zeroed. An offset still holding a
-  placeholder raises `MissingData` on read (6.4).
+- Meld offset placeholders are strings: 4 characters (5 bytes, offsets below 4 GiB) or, with
+  `MeldWriter(large=True)`, 8 characters (9 bytes, uint64). Without `large`, a write that would
+  start beyond 4 GiB raises ValueError before writing. `wall2meld`/`dsres2meld` set `large`
+  automatically for sources of 2 GiB or more (`trans.LARGE_SOURCE`). The space a rewritten header
+  no longer uses is zeroed; a placeholder still present raises `MissingData` on read (6.4).
+  `tests/test_large.py` exercises >4 GiB offsets with a sparse in-memory file.
 - Conformance: `python ../recon-spec/tools/check.py recon dump` must pass every fixture.
 - `tests/fullRobot.mld` was written by the Python 2 implementation, whose `dsres2meld` gave some
   aliases the wrong sign (273 of 5901 variables); the current converter is verified against DyMat
