@@ -53,8 +53,10 @@ class MsgPackSerializer(object):
             data = decompress(data)
         # Files written by the Python 2 implementation encode strings
         # with the legacy msgpack "raw" type, which decodes as str here.
-        # Map keys are not restricted to strings by the format.
-        x = msgpack.unpackb(data, raw=False, strict_map_key=False)
+        # Map keys are not restricted to strings by the format.  Invalid
+        # UTF-8 in old files must not stop them opening (2.1.4).
+        x = msgpack.unpackb(data, raw=False, strict_map_key=False,
+                            unicode_errors="replace")
         return x
     def decode_vec(self, fp, length, verbose=False, uncomp=False):
         """

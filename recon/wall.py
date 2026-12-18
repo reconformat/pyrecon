@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import os
+import struct
+import warnings
 from typing import IO, Any
 
 from .serial import MsgPackSerializer
 
-from .util import FileArg, Transform, write_len, read_len, parse_transform
+from .util import (FileArg, ReconWarning, Transform, as_map, parse_transform,
+                   reader_transform, write_len)
 
 # This is a unique ID that every wall file starts with so
 # it can be identified/verified.
@@ -48,7 +51,7 @@ class WallWriter(object):
     largely pythonic API for doing so.
     """
 
-    def __init__(self, file: FileArg, metadata: dict[str, Any] = {},
+    def __init__(self, file: FileArg, metadata: dict[str, Any] | None = None,
                  verbose: bool = False) -> None:
         """
         Constructor for a WallWriter.  The file-like object fp only
@@ -155,15 +158,27 @@ class WallWriter(object):
         objects.  Furthermore, it is not possible to add rows or
         fields until the wall has been finalized.
         """
+        if self.defined:
+            raise FinalizedWall()
         tables = {}
         objects = {}
         if self.verbose:
             print("Tables:")
         for table in self.tables:
-            tables[table] = {T_SIGNALS: self.tables[table].signals,
-                             T_ALIASES: self.tables[table].aliases,
-                             T_METADATA: self.tables[table]._metadata,
-                             T_VMETADATA: self.tables[table]._vmd}
+            t = self.tables[table]
+            for alias, spec in t.aliases.items():
+                if spec[A_OF] not in t.signals:
+                    # An alias must refer to a signal, never to another alias (5.2.1)
+                    raise KeyError("Alias '%s' in table %s refers to '%s', which is not a signal"
+                                   % (alias, table, spec[A_OF]))
+            # Optional keys are omitted rather than written as nil (3.1)
+            tables[table] = {T_SIGNALS: t.signals}
+            if t.aliases:
+                tables[table][T_ALIASES] = t.aliases
+            if t._metadata:
+                tables[table][T_METADATA] = t._metadata
+            if t._vmd:
+                tables[table][T_VMETADATA] = t._vmd
             if self.verbose:
                 print(table)
                 print("Columns: "+str(self.tables[table].signals))
@@ -179,9 +194,9 @@ class WallWriter(object):
                 objects[obj] = {}
             if self.verbose:
                 print(obj)
-        header = {H_TABLES: tables,
-                  H_OBJECTS: objects,
-                  H_METADATA: self._metadata}
+        header = {H_TABLES: tables, H_OBJECTS: objects}
+        if self._metadata:
+            header[H_METADATA] = self._metadata
         bhead = self.ser.encode_obj(header)
         if self.verbose:
             print("Header = "+str(header))
@@ -213,8 +228,12 @@ class WallWriter(object):
         self.buffered_fields = []
 
     def close(self) -> None:
-        # We close the file pointer IF we created it.  Otherwise,
-        # we do nothing
+        """
+        Write any rows and fields still buffered, then close the file if
+        this writer opened it.
+        """
+        if self.defined:
+            self.flush()
         if self.shouldClose:
             self.fp.close()
 
@@ -248,6 +267,8 @@ class WallTableWriter(object):
         Note: All metadata must be supplied at the time the signal
         is added.
         """
+        if self.writer.defined:
+            raise FinalizedWall()
         self._check_name(signal)
         self.signals.append(signal)
         if metadata!=None:
@@ -276,9 +297,8 @@ class WallTableWriter(object):
         self._check_name(alias)
 
         self.aliases[alias] = {A_OF: of}
-        if transform!=None:
-            if parse_transform(transform)==None:
-                raise ValueError("Transform '"+str(transform)+"' could not be parsed")
+        # Raises ValueError for an invalid transform; "" means none (8.1.4)
+        if parse_transform(transform) is not None:
             self.aliases[alias][V_TRANS] = transform
         if metadata!=None:
             self._vmd[alias]=metadata
@@ -301,7 +321,7 @@ class WallTableWriter(object):
                 raise KeyError("Values provided for undefined columns: "+\
                                    str(aset-cset))
             if len(cset-aset)>0:
-                raise KeyError("Missing values for columns: "+(cset-aset))
+                raise KeyError("Missing values for columns: "+str(cset-aset))
             row = [kwargs[x] for x in self.signals]
 
             # Enforce any type constraints
@@ -348,6 +368,11 @@ class WallObjectWriter(object):
 class WallReader(object):
     """
     This class is used to read a wall file.
+
+    A wall that ends in an incomplete entry (an interrupted writer), or
+    in an entry that cannot be decoded, is read up to its last complete
+    entry with a ReconWarning (CLARIFICATIONS.md section 9); the
+    ``truncated`` attribute is then True.
     """
     def __init__(self, file: FileArg, verbose: bool = False) -> None:
         """
@@ -365,6 +390,7 @@ class WallReader(object):
 
         self.fp = fp
         self.verbose = verbose
+        self.truncated = False
 
         self.ser = DEFSER()
 
@@ -376,17 +402,25 @@ class WallReader(object):
 
         # Now read the length of the header object
         # and then the header object itself
-        self.headlen = read_len(self.fp, verbose=verbose)
+        lbytes = self.fp.read(4)
+        if len(lbytes) != 4:
+            raise IOError("Wall file ends inside its header")
+        self.headlen = struct.unpack("!L", lbytes)[0]
         if verbose:
             print("Header length: "+str(self.headlen))
         self.header = self.ser.decode_obj(self.fp, length=self.headlen,
                                           verbose=verbose)
-        self.metadata = self.header[H_METADATA]
+        # Optional maps: absent, nil and {} are the same (3.3)
+        self.metadata = as_map(self.header.get(H_METADATA))
+        self._tables = as_map(self.header.get(H_TABLES))
+        self._objects = as_map(self.header.get(H_OBJECTS))
         if self.verbose:
             print("header = "+str(self.header))
 
-        # Record where the end of the header is.
-        self.start = fp.tell()
+        # Record where the end of the header is, and where the file ends.
+        self.start = self.fp.tell()
+        self.fp.seek(0, os.SEEK_END)
+        self.size = self.fp.tell()
 
     def __enter__(self) -> WallReader:
         return self
@@ -396,47 +430,27 @@ class WallReader(object):
 
     def asJSON(self, fp: IO[str]) -> None:
         """
-        This function outputs the wall file in a JSON like
-        format (to conform to the format discussed in the
-        documentation)
+        Write the file as canonical JSON (see recon.dump).
         """
-        import json
-        json.dump(self.header, fp, indent=4)
-        for tabname in self.tables():
-            tab = self.read_table(tabname)
-            render = {}
-            render["name"] = tabname
-            render["metadata"] = tab.metadata
-            render["vmetadata"] = tab.var_metadata
-            sigs = {}
-            for sig in tab.signals():
-                sigs[sig] = tab.data(sig)
-            render["signals"] = sigs
-            json.dump(render, fp, indent=4)
-        for objname in self.objects():
-            obj = self.read_object(objname)
-            render = {}
-            render["name"] = objname
-            render["fields"] = obj.data
-            render["metadata"] = obj.metadata
-            json.dump(render, fp, indent=4)
+        from .dump import _dump_wall_reader, write_json
+        write_json(_dump_wall_reader(self), fp)
+
     def objects(self) -> list[str]:
         """
-        Returns the set of objects in this file.
+        Returns the names of the objects in this file.
         """
-        if not H_OBJECTS in self.header:
-            print("WARNING: Object information is missing from header")
-            return set()
-        if self.header[H_OBJECTS]==None:
-            print("WARNING: Invalid header value for objects")
-            return set()
-        return list(self.header[H_OBJECTS].keys())
+        return list(self._objects.keys())
 
     def tables(self) -> list[str]:
         """
         Returns the names of the tables in this file.
         """
-        return list(self.header[H_TABLES].keys())
+        return list(self._tables.keys())
+
+    def _stop(self, why):
+        self.truncated = True
+        warnings.warn("Wall file %s; reading it up to its last complete entry" % why,
+                      ReconWarning, stacklevel=4)
 
     def _read_entries(self, name):
         """
@@ -448,43 +462,51 @@ class WallReader(object):
         ret = []
 
         # Position the file just after the header
-        self.fp.seek(self.start)
-
-        # Read the next object
-        rowlen = read_len(self.fp, ignoreEOF=True, verbose=self.verbose)
-        while rowlen!=None:
-            row = self.ser.decode_obj(self.fp, length=rowlen,
-                                      verbose=self.verbose)
-            #if self.verbose:
-            #    print "row = "+str(row)
+        pos = self.start
+        self.fp.seek(pos)
+        while pos < self.size:
+            lbytes = self.fp.read(4)
+            if len(lbytes) != 4:
+                self._stop("ends inside an entry length")
+                break
+            rowlen = struct.unpack("!L", lbytes)[0]
+            if rowlen > self.size - pos - 4:
+                self._stop("ends inside an entry (%d bytes declared, %d left)"
+                           % (rowlen, self.size - pos - 4))
+                break
+            try:
+                row = self.ser.decode_obj(self.fp, length=rowlen, verbose=self.verbose)
+            except ValueError as e:
+                self._stop("has an entry that cannot be decoded at byte %d (%s)" % (pos, e))
+                break
+            if not isinstance(row, dict):
+                self._stop("has an entry that is not a map at byte %d" % (pos,))
+                break
+            pos += 4 + rowlen
             # All entries have a single key which is the name of the entity
-            # (table or object) that they apply to.  So this basically extracts
-            # the value from each entity and appends it to an array which will
-            # be returned.
+            # (table or object) that they apply to.  Entries for other names
+            # are ignored (5.1.4).
             if name in row:
                 ret.append(row[name])
-            rowlen = read_len(self.fp, ignoreEOF=True, verbose=self.verbose)
         return ret
 
     def read_object(self, name: str) -> WallObjectReader:
         """
         This method extracts the named object.
         """
-        if not name in self.header[H_OBJECTS]:
-            raise KeyError("No object named "+name+ \
-                               " present, options are: %s" % \
-                               (str(self.header[H_OBJECTS]),))
-        return WallObjectReader(self, name, self.header[H_OBJECTS][name])
+        if not name in self._objects:
+            raise KeyError("No object named %s present, options are: %s"
+                           % (name, self.objects()))
+        return WallObjectReader(self, name, self._objects[name])
 
     def read_table(self, name: str) -> WallTableReader:
         """
         This method extracts the named table
         """
-        if not name in self.header[H_TABLES]:
-            raise KeyError("No table named "+name+\
-                               " present, options are: %s" % \
-                               (str(self.header[H_TABLES]),))
-        return WallTableReader(self, name, self.header[H_TABLES][name])
+        if not name in self._tables:
+            raise KeyError("No table named %s present, options are: %s"
+                           % (name, self.tables()))
+        return WallTableReader(self, name, self._tables[name])
 
     def close(self) -> None:
         # We close the file pointer IF we created it.  Otherwise,
@@ -504,19 +526,22 @@ class WallTableReader(object):
         self.reader = reader
         self.name = name
         self.header = header
-        self.metadata = self.header[T_METADATA]
-        self.var_metadata = self.header[T_VMETADATA]
+        self._signals = header[T_SIGNALS]
+        self._aliases = as_map(header.get(T_ALIASES))
+        self.metadata = as_map(header.get(T_METADATA))
+        self.var_metadata = as_map(header.get(T_VMETADATA))
+
     def signals(self) -> list[str]:
         """
         Signals in this table
         """
-        return self.header[T_SIGNALS]
+        return self._signals
 
     def aliases(self) -> list[str]:
         """
         Aliases in this table
         """
-        return list(self.header[T_ALIASES].keys())
+        return list(self._aliases.keys())
 
     def variables(self) -> list[str]:
         """
@@ -528,19 +553,20 @@ class WallTableReader(object):
         """
         Indicate what a given alias is an alias of
         """
-        return self.header[T_ALIASES][name][A_OF]
+        return self._aliases[name][A_OF]
 
     def alias_transform(self, name: str) -> Transform | None:
         """
-        Transformation **object** between alias and base signal
+        Transformation **object** between alias and base signal (None for
+        no transform, and with a warning for an invalid one)
         """
-        return parse_transform(self.header[T_ALIASES][name].get(V_TRANS, None))
+        return reader_transform(self._aliases[name].get(V_TRANS), name)
 
     def alias_transform_string(self, name: str) -> str | None:
         """
         Transformation string between alias and base signal
         """
-        return self.header[T_ALIASES][name].get(V_TRANS, None)
+        return self._aliases[name].get(V_TRANS) or None
 
     def vmetadata(self, name: str) -> dict[str, Any] | None:
         return self.var_metadata.get(name, None)
@@ -549,28 +575,27 @@ class WallTableReader(object):
         """
         Get the data for a given variable (signal or alias)
         """
-        if name in self.header[T_SIGNALS]:
+        if name in self._signals:
             signal = name
             trans = None
-        elif name in self.header[T_ALIASES]:
-            signal = self.header[T_ALIASES][name][A_OF]
+        elif name in self._aliases:
+            signal = self._aliases[name][A_OF]
+            if signal not in self._signals:
+                raise NameError("Alias %s refers to %s, which is not a signal" % (name, signal))
             trans = self.alias_transform(name)
         else:
             raise NameError("No signal or alias named "+name)
-        ret = []
-        index = self.header[T_SIGNALS].index(signal)
+        index = self._signals.index(signal)
         ret = [x[index] for x in self.reader._read_entries(self.name)]
-        if trans==None:
+        if trans is None:
             return ret
-        else:
-            return trans.apply(ret)
-        return ret
+        return trans.apply(ret)
 
 class WallObjectReader(object):
     def __init__(self, reader, name, header):
         self.name = name
         self.reader = reader
-        self.metadata = header
+        self.metadata = as_map(header)
         self.data = {}
         for ent in self.reader._read_entries(name):
             self.data.update(ent)

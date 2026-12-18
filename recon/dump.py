@@ -52,6 +52,10 @@ def detect_format(file: FileArg) -> str:
 
 def _dump_wall(file: FileArg) -> dict[str, Any]:
     with WallReader(file) as wall:
+        return _dump_wall_reader(wall)
+
+def _dump_wall_reader(wall: WallReader) -> dict[str, Any]:
+    if True:
         tables = {}
         for tabname in wall.tables():
             tab = wall.read_table(tabname)
@@ -71,6 +75,10 @@ def _dump_wall(file: FileArg) -> dict[str, Any]:
 
 def _dump_meld(file: FileArg) -> dict[str, Any]:
     with MeldReader(file) as meld:
+        return _dump_meld_reader(meld)
+
+def _dump_meld_reader(meld: MeldReader) -> dict[str, Any]:
+    if True:
         tables = {}
         for tabname in meld.tables():
             tab = meld.read_table(tabname)

@@ -100,18 +100,22 @@ def dsres2meld(df: str, mfp: FileArg, verbose: bool = False,
 
         # Loop over all variables in this block and either make them
         # signals or aliases (if some other variable has already
-        # claimed that column)
+        # claimed that column).  DyMat's data() applies each variable's
+        # sign, so a signal's stored values already carry its sign; an
+        # alias is the negation of its signal exactly when their signs
+        # differ (not when the alias's own sign is negative).
         for name in mf.names(block):
             col = mf._vars[name][2]
+            sign = mf._vars[name][3]
             if col in columns:
+                base, base_sign = columns[col]
                 if verbose:
-                    print("  Alias "+name+" (of: "+columns[col]+")")
-                aliases.append((name, mf._vars[name][0],
-                                columns[col], mf._vars[name][3]))
+                    print("  Alias "+name+" (of: "+base+")")
+                aliases.append((name, base, (sign < 0) != (base_sign < 0)))
             else:
                 if verbose:
                     print("  Signal "+name+" ("+str(col)+")")
-                columns[col] = name
+                columns[col] = (name, sign)
                 signals.append(name)
 
         if verbose:
@@ -132,15 +136,10 @@ def dsres2meld(df: str, mfp: FileArg, verbose: bool = False,
             tables[block].add_signal(signal, metadata={DESC: mf.description(signal)})
 
         # Add aliases (and their metadata)
-        for alias in aliases:
-            transform = None
-            if alias[3]<0.0:
-                tables[block].add_alias(alias=alias[0], of=alias[2],
-                                        transform="aff(-1,0)",
-                                        metadata={DESC:mf.description(alias[0])})
-            else:
-                tables[block].add_alias(alias=alias[0], of=alias[2],
-                                        metadata={DESC:mf.description(alias[0])})
+        for (alias, base, negated) in aliases:
+            tables[block].add_alias(alias=alias, of=base,
+                                    transform="inv" if negated else None,
+                                    metadata={DESC: mf.description(alias)})
 
     # Finalize structure
     meld.finalize()
