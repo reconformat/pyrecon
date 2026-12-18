@@ -5,15 +5,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 `pyrecon` is the **reference implementation** of the recon file formats (`wall` and `meld`) for
-storing simulation results in network-friendly, msgpack-based files. The repo also holds the
-**format specification**: `docs/SPEC.md`. Sibling implementations live in `../jrecon` (Java) and
-`../crecon` (C); all three must stay byte-compatible with the spec.
+storing simulation results in network-friendly, msgpack-based files. The format specification
+lives in `../recon-spec` (github.com/reconformat/recon-spec): `SPEC.md` plus the normative
+`CLARIFICATIONS.md`. Sibling implementations live in `../jrecon` (Java) and `../crecon` (C); all
+must stay byte-compatible with the spec.
 
 ## State of the code (read before changing anything)
 
-- Python 3.10+, `msgpack>=1.0`. Ported from Python 2 (P1); it still reads files written by the
+- Python 3.10+, `msgpack>=1.1`. Ported from Python 2 (P1); it still reads files written by the
   Python 2 version (their strings use the legacy msgpack `raw` type, decoded with `raw=False`).
-- Packaging is still the old `setup.py` (pyproject migration is P2).
+- Packaged with `pyproject.toml` (hatchling); extras `numpy`, `dsres` (numpy + DyMat), `test`.
+  The `recon` console command (`recon/cli.py`) replaced the old `scripts/`.
 - Tests are still nose-style (`@raises`, `assert_equals`) via the `tests/nose_compat.py` shim and
   run under pytest; idiomatic pytest + CI is P3. They write into `test_output/`, which must exist,
   and some tests read files other tests wrote, so run whole files, not single tests in isolation.
@@ -22,15 +24,15 @@ storing simulation results in network-friendly, msgpack-based files. The repo al
 ## Commands
 
 ```
-pip install msgpack pytest numpy DyMat scipy
+pip install -e ".[test,dsres]"
 mkdir -p test_output
 python -m pytest -o python_files="Test*.py" tests                     # all tests
 python -m pytest -o python_files="Test*.py" tests/TestMeld.py         # one file
 python -m pytest -o python_files="Test*.py" tests/TestMeld.py -k testCompressedValidMeld1
 ```
 
-Scripts in `scripts/` (`wall_info`, `meld_info`, `wall2meld`, `dsres2meld`, `*_json.py`) are thin
-CLIs over the library.
+`recon info|dump|wall2meld|dsres2meld` is the CLI. `recon dump` prints the canonical JSON
+(`recon/dump.py`) that recon-spec's conformance fixtures use for `expected.json`.
 
 ## Architecture
 
