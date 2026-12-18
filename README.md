@@ -60,6 +60,6 @@ capacity.  The meld format is designed for this use case.
 
 # Specification
 
-The current specification for both formats can be found [here](https://github.com/xogeny/recon/blob/master/docs/SPEC.md#introduction).
+The specification for both formats is in [reconformat/recon-spec](https://github.com/reconformat/recon-spec).
 
 
