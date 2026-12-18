@@ -40,3 +40,10 @@ packages = ["recon"]
 
 [tool.hatch.build.targets.sdist]
 include = ["recon", "tests", "README.md", "LICENSE.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=prepend"]
+
+[tool.coverage.run]
+source = ["recon"]
