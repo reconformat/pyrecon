@@ -21,6 +21,6 @@ if True:
     x = extract_time()
     # print str(x)
     end = time.time()
-    print "Time: "+str(end-start)
+    print("Time: "+str(end-start))
 else:
     cProfile.run('extract_time()')

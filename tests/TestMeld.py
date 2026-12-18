@@ -1,4 +1,4 @@
-from nose.tools import *
+from nose_compat import raises, assert_equals
 from recon.meld import FinalizedMeld, MissingData, WriteAfterClose
 from recon.meld import MeldWriter, MeldReader
 
@@ -43,19 +43,19 @@ def read_meld(name,verbose=True):
     with MeldReader(os.path.join("test_output",name+".mld"), verbose=verbose) as meld:
         assert_equals(meld.metadata, {"source": "x"})
 
-        print "Objects:"
+        print("Objects:")
         for objname in meld.objects():
             obj = meld.read_object(objname)
-            print "  "+objname+" = "+str(obj)
+            print("  "+objname+" = "+str(obj))
             if objname=="obj1":
                 assert_equals(obj.metadata, {"a": "bar"})
 
-        print "Tables:"
+        print("Tables:")
         for tabname in meld.tables():
             table = meld.read_table(tabname)
-            print "  "+tabname
+            print("  "+tabname)
             for signal in table.signals():
-                print "    #"+signal+": "+str(table.data(signal))
+                print("    #"+signal+": "+str(table.data(signal)))
             assert_equals(table.metadata["model"], "Foo")
             assert_equals(table.var_metadata["a"], {"ax": "zed"})
             assert_equals(table.var_metadata["time"], {"units": "s"})

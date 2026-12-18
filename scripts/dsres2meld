@@ -5,7 +5,7 @@ import os
 from recon.trans import dsres2meld
 
 if len(sys.argv)!=2:
-   print "Usage: "+str(sys.argv[0])+" <mat-file>"
+   print("Usage: "+str(sys.argv[0])+" <mat-file>")
    sys.exit(1)
 
 name, ext = os.path.splitext(sys.argv[1])

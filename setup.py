@@ -12,6 +12,7 @@ setup(name="pyrecon",
       scripts=['scripts/meld_info', 'scripts/wall_info',
                'scripts/wall2meld', 'scripts/dsres2meld'],
       packages=['recon'],
-      install_requires=['msgpack-python'],
+      install_requires=['msgpack>=1.0'],
+      python_requires='>=3.10',
       include_package_data=True,
       zip_safe=False)

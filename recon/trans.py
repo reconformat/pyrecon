@@ -1,5 +1,5 @@
-from recon.wall import WallReader, WallWriter
-from recon.meld import MeldReader, MeldWriter
+from .wall import WallReader, WallWriter
+from .meld import MeldReader, MeldWriter
 
 def wall2meld(wfp, mfp):
     """
@@ -60,7 +60,6 @@ def dsres2meld(df, mfp, verbose=False, compression=True, single=True):
     back out in meld format.  Note there is a dependency in this code
     on numpy and dymat.
     """
-    import numpy
     from DyMat import DyMatFile
 
     # Read dsres file
@@ -81,14 +80,14 @@ def dsres2meld(df, mfp, verbose=False, compression=True, single=True):
     for block in mf.blocks():
         # Extract the abscissa data for this block
         if verbose:
-            print "Block: "+str(block)
+            print("Block: "+str(block))
         (abscissa, aname, adesc) = mf.abscissa(block)
 
         # Determine all columns in the dsres file and associate
         # the signals and aliases with these columns
         columns = {}
         if verbose:
-            print "Abscissa: "+str(aname)+" '"+adesc+"'"
+            print("Abscissa: "+str(aname)+" '"+adesc+"'")
 
         signals = []
         aliases = []
@@ -100,19 +99,19 @@ def dsres2meld(df, mfp, verbose=False, compression=True, single=True):
             col = mf._vars[name][2]
             if col in columns:
                 if verbose:
-                    print "  Alias "+name+" (of: "+columns[col]+")"
+                    print("  Alias "+name+" (of: "+columns[col]+")")
                 aliases.append((name, mf._vars[name][0],
                                 columns[col], mf._vars[name][3]))
             else:
                 if verbose:
-                    print "  Signal "+name+" ("+str(col)+")"
+                    print("  Signal "+name+" ("+str(col)+")")
                 columns[col] = name
                 signals.append(name)
 
         if verbose:
-            print "Number of columns: "+str(len(columns.keys()))
-            print "Number of signals: "+str(len(signals))
-            print "Number of aliases: "+str(len(aliases))
+            print("Number of columns: "+str(len(columns.keys())))
+            print("Number of signals: "+str(len(signals)))
+            print("Number of aliases: "+str(len(aliases)))
 
         signal_map[block] = signals
         alias_map[block] = aliases
@@ -144,14 +143,15 @@ def dsres2meld(df, mfp, verbose=False, compression=True, single=True):
     for block in mf.blocks():
         # Write abscissa for this block
         (abscissa, aname, adesc) = mf.abscissa(block)
-        abscissa = list(abscissa.astype(numpy.float))
-        tables[block].write(aname, list(abscissa))
+        # numpy.float was removed in numpy 1.24; tolist() gives native floats
+        abscissa = abscissa.astype(float).tolist()
+        tables[block].write(aname, abscissa)
 
         signals = signal_map[block]
 
         # Then write signals (no need to write aliases)
         for signal in signals:
-            vec = list(mf.data(signal).astype(numpy.float))
+            vec = mf.data(signal).astype(float).tolist()
             tables[block].write(signal, vec)
 
     # Close the MeldWriter
