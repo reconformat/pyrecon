@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pyrecon"
-version = "0.4.0.dev0"
+version = "0.4.0"
 description = "Reference Python implementation of the recon (wall and meld) simulation results formats"
 readme = "README.md"
 license = "MIT"
@@ -24,7 +24,7 @@ dependencies = ["msgpack>=1.1"]
 
 [project.optional-dependencies]
 numpy = ["numpy>=1.24"]
-dsres = ["numpy>=1.24", "DyMat>=0.7"]
+dsres = ["numpy>=1.24", "scipy>=1.10", "DyMat>=0.7"]  # DyMat needs scipy but does not declare it
 test = ["pytest>=8", "pytest-cov>=5"]
 
 [project.scripts]
@@ -39,7 +39,7 @@ Issues = "https://github.com/reconformat/pyrecon/issues"
 packages = ["recon"]
 
 [tool.hatch.build.targets.sdist]
-include = ["recon", "tests", "README.md", "LICENSE.md"]
+include = ["recon", "tests", "docs/API.md", "README.md", "CHANGELOG.md", "LICENSE.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

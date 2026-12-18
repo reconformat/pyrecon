@@ -20,7 +20,16 @@ must stay byte-compatible with the spec.
   fixture in `tests/conftest.py`. The dsres tests skip without DyMat. CI
   (`.github/workflows/ci.yml`) runs Python 3.10-3.14 on Linux, Windows and macOS, plus a run
   without optional dependencies and an sdist/wheel build.
-- `recon/trans.py::dsres2meld` needs `numpy` and `DyMat` (Dymola `.mat` reader).
+- `recon/trans.py::dsres2meld` needs `numpy` and `DyMat` (Dymola `.mat` reader). DyMat imports
+  scipy without declaring it, so the `dsres` extra lists scipy; CI checks `import DyMat` so the
+  dsres tests can't skip silently.
+- Releases: `.github/workflows/release.yml` on a `v*` tag (tag must equal `pyproject.toml`'s
+  version) builds, tests the installed wheel, publishes to PyPI by trusted publishing (environment
+  `pypi`) and creates a GitHub release from the `CHANGELOG.md` section. Steps and the one-time PyPI
+  setup are in `docs/RELEASING.md`. User docs: `README.md` (usage) and `docs/API.md`; keep them in
+  step with the code (`tests/test_api.py`). The PyPI project `pyrecon` (0.3.0) is this project's
+  Python 2 release.
+- `benchmarks/read.py FILE` times reading every variable of a wall or meld.
 
 ## Commands
 

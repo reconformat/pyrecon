@@ -634,6 +634,28 @@ class MeldTableReader(object):
         """
         return self.signames
 
+    def variables(self) -> list[str]:
+        """
+        Every variable in this table (the same as signals(); for symmetry
+        with WallTableReader).
+        """
+        return self.signames
+
+    def vmetadata(self, name: str) -> dict[str, Any]:
+        """
+        Metadata of a variable ({} if it has none).
+        """
+        return as_map(self.var_metadata.get(name))
+
+    def transform_string(self, name: str) -> str | None:
+        """
+        The transform a variable's values are read through (an alias's), or
+        None.
+        """
+        if name not in self.indices:
+            raise NameError("No variable named %s in table %s" % (name, self.table))
+        return as_map(self.indices[name]).get(V_TRANS) or None
+
     def data(self, signal: str, as_numpy: bool = False) -> Any:
         """
         Data (in this table) associated with a specific variable name, as a
