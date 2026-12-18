@@ -51,6 +51,12 @@ python -m pytest tests/test_meld.py -k testCompressedValidMeld1
 - `recon/util.py` - length framing and transforms (`inv`, `aff(s,o)` = `x*s + o`).
 - `recon/serial.py` - serializer classes; `MsgPackSerializer` is the one used.
 - `recon/trans.py` - `wall2meld` and `dsres2meld` converters.
+- `recon/remote.py` - `HttpRangeFile`: seekable read-only file over HTTP Range requests (stdlib
+  urllib, or any `session` with `get(url, headers=)` such as httpx/requests). The first read
+  prefetches 64 KiB (usually the whole meld header); later reads fetch exactly the bytes asked for;
+  a server that ignores Range (200) is handled by keeping the body. `open_input` makes readers,
+  `dump` and the CLI accept `http(s)://` URLs; a wall URL is downloaded whole.
+  `tests/test_remote.py` runs an in-process Range server and counts requests.
 
 ## Format behaviour (follows ../recon-spec/CLARIFICATIONS.md)
 

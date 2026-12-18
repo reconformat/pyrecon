@@ -4,6 +4,7 @@ import io
 import os
 from typing import IO, Any
 
+from .remote import open_input
 from .serial import MsgPackSerializer
 
 from .util import (FileArg, as_map, conv_len, parse_transform, reader_transform, to_numpy,
@@ -492,13 +493,9 @@ class MeldReader(object):
         for rest of header).
         """
 
-        # If a file name is passed, open the file...in *binary* mode
-        if isinstance(file, (str, os.PathLike)):
-            fp = open(file, "rb")
-            self.shouldClose = True;
-        else:
-            fp = file # Assume this is a file
-            self.shouldClose = False;
+        # A file name, path or URL is opened (and closed by close()); a URL
+        # is read with HTTP Range requests (see recon.remote)
+        fp, self.shouldClose = open_input(file)
 
         # Note, the inmemory option didn't seem to make any difference
         # in my basic benchmarks

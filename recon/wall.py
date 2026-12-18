@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import os
 import struct
 import warnings
@@ -9,6 +10,7 @@ from .serial import MsgPackSerializer
 
 import msgpack
 
+from .remote import HttpRangeFile, open_input
 from .util import (FileArg, ReconWarning, Transform, as_map, parse_transform,
                    reader_transform, to_numpy, write_len)
 
@@ -386,13 +388,13 @@ class WallReader(object):
         'fp' object must support the read, tell and seek methods.
         """
 
-        # If a file name is passed, open the file...in *binary* mode
-        if isinstance(file, (str, os.PathLike)):
-            fp = open(file, "rb")
-            self.shouldClose = True
-        else:
-            fp = file # Assume this is a file
-            self.shouldClose = False
+        # A file name, path or URL is opened (and closed by close())
+        fp, self.shouldClose = open_input(file)
+        if isinstance(fp, HttpRangeFile):
+            # Walls are not laid out for ranged reads: fetch it whole
+            data = fp.readall()
+            fp.close()
+            fp, self.shouldClose = io.BytesIO(data), True
 
         self.fp = fp
         self.verbose = verbose

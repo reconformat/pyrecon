@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 from typing import IO, Any
 
+from .remote import open_input
 from .util import FileArg
 from .wall import WallReader, WALL_ID
 from .meld import MeldReader, MELD_ID
@@ -37,13 +38,14 @@ def _meta(m: Any) -> dict[str, Any]:
 
 def detect_format(file: FileArg) -> str:
     """Return "wall" or "meld" from the file's leading identifier."""
-    if hasattr(file, "read"):
-        pos = file.tell()
-        lead = file.read(len(WALL_ID))
-        file.seek(pos)
-    else:
-        with open(file, "rb") as fp:
-            lead = fp.read(len(WALL_ID))
+    fp, close = open_input(file)
+    try:
+        pos = fp.tell()
+        lead = fp.read(len(WALL_ID))
+        fp.seek(pos)
+    finally:
+        if close:
+            fp.close()
     if lead == WALL_ID:
         return "wall"
     if lead == MELD_ID:
@@ -98,10 +100,16 @@ def _dump_meld_reader(meld: MeldReader) -> dict[str, Any]:
                 "tables": tables, "objects": objects}
 
 def dump(file: FileArg) -> dict[str, Any]:
-    """Read a wall or meld file into the canonical structure."""
-    if detect_format(file) == "wall":
-        return _dump_wall(file)
-    return _dump_meld(file)
+    """Read a wall or meld file (name, path, URL or file object) into the
+    canonical structure."""
+    fp, close = open_input(file)  # opened once, so a URL is not fetched twice
+    try:
+        if detect_format(fp) == "wall":
+            return _dump_wall(fp)
+        return _dump_meld(fp)
+    finally:
+        if close:
+            fp.close()
 
 def write_json(data: dict[str, Any], fp: IO[str]) -> None:
     """Write a canonical structure as JSON (sorted keys, UTF-8 text)."""

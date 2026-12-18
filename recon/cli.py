@@ -3,6 +3,8 @@ The ``recon`` command line tool.
 
     recon info FILE...          summary of tables, variables and objects
     recon dump FILE             canonical JSON of the whole file
+
+FILE may be an http:// or https:// URL; a meld is then read with Range requests.
     recon wall2meld WALL MELD   convert a wall to a meld
     recon dsres2meld MAT MELD   convert a Dymola result file (needs the dsres extra)
 """
@@ -14,14 +16,16 @@ from typing import Sequence
 
 from .dump import detect_format, dump, write_json
 from .meld import MeldReader
+from .remote import open_input
 from .wall import WallReader
 
 def _info(paths: Sequence[str]) -> int:
     """Print the structure of each file without reading any data."""
     for path in paths:
-        fmt = detect_format(path)
+        fp, close = open_input(path)
+        fmt = detect_format(fp)
         print("%s (%s)" % (path, fmt))
-        reader = WallReader(path) if fmt == "wall" else MeldReader(path)
+        reader = WallReader(fp) if fmt == "wall" else MeldReader(fp)
         with reader:
             if reader.metadata:
                 print("  metadata: %s" % (reader.metadata,))
@@ -45,6 +49,8 @@ def _info(paths: Sequence[str]) -> int:
                 print("  no objects")
             for objname in objects:
                 print("  object %s" % (objname,))
+        if close:
+            fp.close()
     return 0
 
 def main(argv: Sequence[str] | None = None) -> int:
