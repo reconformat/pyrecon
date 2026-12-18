@@ -18,7 +18,7 @@ must stay byte-compatible with the spec.
   The `recon` console command (`recon/cli.py`) replaced the old `scripts/`.
 - Tests are pytest (`tests/test_*.py`); each test writes into its own `tmp_path` via the `out`
   fixture in `tests/conftest.py`. The dsres tests skip without DyMat. CI
-  (`.github/workflows/ci.yml`) runs Python 3.10-3.14 on Linux, Windows and macOS, plus a run
+  (`.github/workflows/ci.yml`) runs Python 3.10-3.14 on Linux and Windows (no macOS: free-plan runners never start), plus a run
   without optional dependencies and an sdist/wheel build.
 - `recon/trans.py::dsres2meld` needs `numpy` and `DyMat` (Dymola `.mat` reader). DyMat imports
   scipy without declaring it, so the `dsres` extra lists scipy; CI checks `import DyMat` so the
