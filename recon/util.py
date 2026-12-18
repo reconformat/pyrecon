@@ -57,17 +57,27 @@ class ReconWarning(UserWarning):
     """
 
 
+_NUMBERS = {int, float}  # exact types: bool is not a number here (8.2.3)
+
+
 class InvTransform:
     """inv: logical not for booleans, negation for numbers (8.2)."""
+    @staticmethod
+    def _one(x):
+        # bool is a subclass of int, so it must be checked first
+        if isinstance(x, bool):
+            return not x
+        if isinstance(x, (int, float)):
+            return -x
+        return x
+
     def apply(self, data):
-        def afunc(x):
-            # bool is a subclass of int, so it must be checked first
-            if isinstance(x, bool):
-                return not x
-            if isinstance(x, (int, float)):
-                return -x
-            return x
-        return [afunc(x) for x in data]
+        # Columns of plain numbers (the usual case) in one comprehension;
+        # a per-value type check would cost several times more.
+        if set(map(type, data)) <= _NUMBERS:
+            return [-x for x in data]
+        one = self._one
+        return [one(x) for x in data]
 
 
 class AffineTransform:
@@ -75,12 +85,21 @@ class AffineTransform:
     def __init__(self, scale: float, offset: float):
         self.scale = scale
         self.offset = offset
+
+    def _one(self, x):
+        if isinstance(x, (int, float)) and not isinstance(x, bool):
+            return float(x)*self.scale+self.offset
+        return x
+
     def apply(self, data):
-        def sfunc(x):
-            if isinstance(x, (int, float)) and not isinstance(x, bool):
-                return float(x)*self.scale+self.offset
-            return x
-        return [sfunc(x) for x in data]
+        s, o = self.scale, self.offset
+        types = set(map(type, data))
+        if types <= {float}:
+            return [x*s+o for x in data]
+        if types <= _NUMBERS:
+            return [float(x)*s+o for x in data]
+        one = self._one
+        return [one(x) for x in data]
 
 
 Transform = Union[InvTransform, AffineTransform]
@@ -120,6 +139,15 @@ def reader_transform(t: object, name: str) -> Transform | None:
         warnings.warn("%s; returning %s untransformed" % (e, name), ReconWarning,
                       stacklevel=3)
         return None
+
+
+def to_numpy(values: list) -> Any:
+    """Convert a column to a numpy array (needs the numpy extra)."""
+    try:
+        import numpy
+    except ImportError as e:  # pragma: no cover
+        raise ImportError("as_numpy=True needs numpy (pip install 'pyrecon[numpy]')") from e
+    return numpy.asarray(values)
 
 
 def as_map(value: Any) -> dict:

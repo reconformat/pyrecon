@@ -63,7 +63,11 @@ python -m pytest tests/test_meld.py -k testCompressedValidMeld1
   anything else (writers refuse); readers go through `util.reader_transform`, which warns
   (`ReconWarning`) and returns the base values untransformed (8.3).
 - `WallReader` stops at a truncated or undecodable entry with a `ReconWarning` and sets
-  `truncated` (section 9). It still rescans the file per column (P5 builds an index).
+  `truncated` (section 9). It reads all entries in one pass on the first data request and keeps
+  them (each table transposed into columns on first use), so memory is about the data's size;
+  `wall2meld` drops each table after writing it. `data(..., as_numpy=True)` on both readers.
+- Transforms check a column's set of types once and use a plain comprehension for numbers;
+  booleans and other values take the per-value path.
 - Meld offset placeholders are a 4-character string (5 bytes, like a uint32), so files are limited
   to 4 GiB (P6). The space a rewritten header no longer uses is zeroed. An offset still holding a
   placeholder raises `MissingData` on read (6.4).

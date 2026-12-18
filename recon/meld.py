@@ -6,7 +6,8 @@ from typing import IO, Any
 
 from .serial import MsgPackSerializer
 
-from .util import FileArg, as_map, conv_len, parse_transform, reader_transform, write_len
+from .util import (FileArg, as_map, conv_len, parse_transform, reader_transform, to_numpy,
+                   write_len)
 
 DEFSER = MsgPackSerializer
 
@@ -616,9 +617,10 @@ class MeldTableReader(object):
         """
         return self.signames
 
-    def data(self, signal: str) -> list[Any]:
+    def data(self, signal: str, as_numpy: bool = False) -> Any:
         """
-        Data (in this table) associated with a specific signal name
+        Data (in this table) associated with a specific variable name, as a
+        list or, with as_numpy=True, a numpy array.
         """
         if not signal in self.indices:
             raise NameError("No signal named "+str(signal)+\
@@ -626,9 +628,9 @@ class MeldTableReader(object):
         off = self.indices[signal]
         trans = reader_transform(off.get(V_TRANS), signal)
         data = self.reader._block(off, "%s in table %s" % (signal, self.table))
-        if trans is None:
-            return data
-        return trans.apply(data)
+        if trans is not None:
+            data = trans.apply(data)
+        return to_numpy(data) if as_numpy else data
 
 class MeldObjectReader(object):
     """

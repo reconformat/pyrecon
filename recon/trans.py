@@ -16,9 +16,6 @@ def wall2meld(wfp: FileArg, mfp: FileArg, compression: bool = False) -> None:
     objects = {}
     tables = {}
 
-    # TODO: Add option to do overthing in memory? (to avoid multiple reads)
-    #       Simple implementation...copy wfp into a StringIO buffer and use that.
-
     # Step 1: Create definitions for meld
     #   Start with objects...
     for objname in wall.objects():
@@ -49,12 +46,14 @@ def wall2meld(wfp: FileArg, mfp: FileArg, compression: bool = False) -> None:
         obj = wall.read_object(objname)
         objects[objname].write(**(obj.data))
 
-    #   ...then tables
+    #   ...then tables.  The wall is read once (on the first data()
+    #   call); each table's rows are dropped once its columns are written.
     for tabname in wall.tables():
         wtable = wall.read_table(tabname)
         mtable = tables[tabname]
         for signal in wtable.signals():
             mtable.write(signal, wtable.data(signal))
+        wall._forget(tabname)
 
     meld.close()
     wall.close()
