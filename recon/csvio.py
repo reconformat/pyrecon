@@ -118,9 +118,13 @@ def csv2wall(csvfile: Any, wallfile: FileArg, table: str = DEFAULT_TABLE,
 
 def csv2meld(csvfile: Any, meldfile: FileArg, table: str = DEFAULT_TABLE,
              header: Callable[[str], str] = str, value: Callable[[str], Any] = float,
-             metadata: dict[str, Any] | None = None, compression: bool = False,
-             single: bool = False, large: bool = False, **csv_options: Any) -> None:
-    """Convert CSV to a meld. The whole file is read before columns are written."""
+             metadata: dict[str, Any] | None = None, compression: bool | str = False,
+             single: bool = False, large: bool = False, shuffle: bool = True,
+             **csv_options: Any) -> None:
+    """
+    Convert CSV to a meld. The whole file is read before columns are written. compression and
+    shuffle are as for MeldWriter.
+    """
     fp, close = _open_text(csvfile, "r")
     try:
         names, rows = _rows(csv.reader(fp, **csv_options), header, value)
@@ -132,7 +136,7 @@ def csv2meld(csvfile: Any, meldfile: FileArg, table: str = DEFAULT_TABLE,
         if close:
             fp.close()
     with MeldWriter(meldfile, metadata=metadata, compression=compression,
-                    single=single, large=large) as meld:
+                    single=single, large=large, shuffle=shuffle) as meld:
         t = meld.add_table(table)
         for n in names:
             t.add_signal(n)

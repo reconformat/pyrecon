@@ -56,10 +56,23 @@ def _check_dsres_meld(path, compressed):
 
 
 @pytest.mark.parametrize("source", ["dsres.mat", "fullRobot.mat"])
-@pytest.mark.parametrize("compression", [False, True])
+@pytest.mark.parametrize("compression", [False, True, "bzip2"])
 def testDsres2Meld(out, source, compression):
     pytest.importorskip("DyMat")
     mfile = os.path.join(out, "dsres.mld")
     with open(mfile, "wb") as fp:
         dsres2meld(os.path.join(DATA, source), fp, compression=compression)
-    _check_dsres_meld(mfile, compression)
+    _check_dsres_meld(mfile, bool(compression))
+    with MeldReader(mfile) as meld:
+        assert meld.codec == {False: None, True: "gzip", "bzip2": "bzip2"}[compression]
+
+
+def testDsres2MeldDefaultsToGzipShuffled(out):
+    pytest.importorskip("DyMat")
+    mfile = os.path.join(out, "dsres.mld")
+    dsres2meld(os.path.join(DATA, "dsres.mat"), mfile)
+    with MeldReader(mfile) as meld:
+        assert meld.header["comp"] == "gzip"
+        toff = meld.header["tabs"]["T2"]["toff"]
+        assert any(e.get("f") == "shuffle" for e in toff.values())
+    _check_dsres_meld(mfile, True)

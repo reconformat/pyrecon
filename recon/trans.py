@@ -21,18 +21,19 @@ def _size(f: FileArg) -> int:
 from .wall import WallReader, WallWriter
 from .meld import MeldReader, MeldWriter
 
-def wall2meld(wfp: FileArg, mfp: FileArg, compression: bool = False,
-              large: bool | None = None) -> None:
+def wall2meld(wfp: FileArg, mfp: FileArg, compression: bool | str = False,
+              large: bool | None = None, shuffle: bool = True) -> None:
     """
     This function reads a wall file in and converts it to a
-    meld file.  With compression=True every block of the meld is
-    bz2-compressed.  large (see MeldWriter) defaults to True for walls of
-    2 GiB or more.
+    meld file.  compression and shuffle are as for MeldWriter: True or
+    "gzip" gzip-compresses every block, "bzip2" bzip2-compresses them.
+    large (see MeldWriter) defaults to True for walls of 2 GiB or more.
     """
     if large is None:
         large = _size(wfp) >= LARGE_SOURCE
     wall = WallReader(wfp)
-    meld = MeldWriter(mfp, metadata=wall.metadata, compression=compression, large=large)
+    meld = MeldWriter(mfp, metadata=wall.metadata, compression=compression, large=large,
+                      shuffle=shuffle)
 
     objects = {}
     tables = {}
@@ -80,12 +81,13 @@ def wall2meld(wfp: FileArg, mfp: FileArg, compression: bool = False,
     wall.close()
 
 def dsres2meld(df: str, mfp: FileArg, verbose: bool = False,
-               compression: bool = True, single: bool = True,
-               large: bool | None = None) -> None:
+               compression: bool | str = True, single: bool = True,
+               large: bool | None = None, shuffle: bool = True) -> None:
     """
     This function reads in a file in 'dsres' format and then writes it
     back out in meld format.  Note there is a dependency in this code
-    on numpy and dymat.
+    on numpy and dymat.  compression and shuffle are as for MeldWriter:
+    by default the meld is gzip-compressed with shuffled float columns.
     """
     from DyMat import DyMatFile
 
@@ -94,7 +96,8 @@ def dsres2meld(df: str, mfp: FileArg, verbose: bool = False,
     # Open a meld file to write to
     if large is None:
         large = _size(df) >= LARGE_SOURCE
-    meld = MeldWriter(mfp, compression=compression, single=single, large=large)
+    meld = MeldWriter(mfp, compression=compression, single=single, large=large,
+                      shuffle=shuffle)
 
     # Initialize a couple of internal data structures
     tables = {}

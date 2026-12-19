@@ -43,14 +43,19 @@ Files written by the original Python 2 implementation (pyrecon 0.3) can still be
 recon info FILE...                 # tables, variables and objects, without reading data
 recon dump FILE                    # the whole file as canonical JSON (the conformance-fixture format)
 recon tocsv FILE CSV [--table T] [--variables a,b,...]
-recon wall2meld [--compress] [--large] WALL MELD
+recon wall2meld [--compress] [--codec gzip|bzip2] [--no-shuffle] [--large] WALL MELD
 recon csv2wall [--auto] [--strip-units] [--delimiter D] [--table T] CSV WALL
-recon csv2meld [--auto] [--strip-units] [--delimiter D] [--table T] [--compress] [--single] CSV MELD
-recon dsres2meld [--no-compress] [--double] [--large] MAT MELD
+recon csv2meld [--auto] [--strip-units] [--delimiter D] [--table T] [--compress] [--codec C] [--no-shuffle] [--single] CSV MELD
+recon dsres2meld [--no-compress] [--codec C] [--no-shuffle] [--double] [--large] MAT MELD
 recon write SCENARIO OUT           # a recon-spec read/write matrix scenario (exit 3 if not supported)
 ```
 
 `FILE` may be an `http://` or `https://` URL. `CSV` may be `-` for standard input or output.
+
+`--compress` stores every block of the meld gzip-compressed, and float columns shuffled into byte
+planes first (`--no-shuffle` turns that off). `--codec bzip2` writes bzip2 instead, for readers
+that predate gzip; `--codec` on its own implies `--compress`. `dsres2meld` compresses unless
+given `--no-compress`.
 
 ## Library
 
@@ -89,7 +94,11 @@ with MeldReader("run.mld") as meld:          # or "https://example.com/run.mld"
     print(meld.read_object("status").data)
 ```
 
-Write a meld directly, one column at a time:
+Write a meld directly, one column at a time. `compression=True` gzip-compresses every block and
+shuffles columns of floats into byte planes, which usually makes them much smaller;
+`compression="bzip2"` writes bzip2, and `shuffle=False` turns the shuffle off. A meld whose
+codec or filter pyrecon does not know opens (names and metadata can be read), but reading its
+data raises `recon.UnsupportedCodec`.
 
 ```python
 from recon import MeldWriter
