@@ -2,7 +2,7 @@ dev
 *.pyc
 cover
 .coverage
-test_output
+coverage.xml
 build
 dist
 pyrecon.egg-info

@@ -74,9 +74,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "info":
         return _info(args.files)
     if args.command == "dump":
-        out = open(sys.stdout.fileno(), "w", encoding="utf-8", closefd=False)
-        write_json(dump(args.file), out)
-        out.flush()
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8")  # names may be any Unicode
+        write_json(dump(args.file), sys.stdout)
         return 0
     if args.command == "wall2meld":
         from .trans import wall2meld

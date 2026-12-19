@@ -16,19 +16,19 @@ must stay byte-compatible with the spec.
   Python 2 version (their strings use the legacy msgpack `raw` type, decoded with `raw=False`).
 - Packaged with `pyproject.toml` (hatchling); extras `numpy`, `dsres` (numpy + DyMat), `test`.
   The `recon` console command (`recon/cli.py`) replaced the old `scripts/`.
-- Tests are still nose-style (`@raises`, `assert_equals`) via the `tests/nose_compat.py` shim and
-  run under pytest; idiomatic pytest + CI is P3. They write into `test_output/`, which must exist,
-  and some tests read files other tests wrote, so run whole files, not single tests in isolation.
+- Tests are pytest (`tests/test_*.py`); each test writes into its own `tmp_path` via the `out`
+  fixture in `tests/conftest.py`. The dsres tests skip without DyMat. CI
+  (`.github/workflows/ci.yml`) runs Python 3.10-3.14 on Linux and Windows (no macOS: free-plan runners never start), plus a run
+  without optional dependencies and an sdist/wheel build.
 - `recon/trans.py::dsres2meld` needs `numpy` and `DyMat` (Dymola `.mat` reader).
 
 ## Commands
 
 ```
 pip install -e ".[test,dsres]"
-mkdir -p test_output
-python -m pytest -o python_files="Test*.py" tests                     # all tests
-python -m pytest -o python_files="Test*.py" tests/TestMeld.py         # one file
-python -m pytest -o python_files="Test*.py" tests/TestMeld.py -k testCompressedValidMeld1
+python -m pytest                                   # all tests
+python -m pytest --cov                             # with coverage
+python -m pytest tests/test_meld.py -k testCompressedValidMeld1
 ```
 
 `recon info|dump|wall2meld|dsres2meld` is the CLI. `recon dump` prints the canonical JSON

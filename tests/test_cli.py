@@ -1,0 +1,73 @@
+import json
+import os
+
+import pytest
+
+from recon import dump
+from recon.cli import main
+from recon.dump import detect_format
+from test_wall import write_wall
+
+DATA = os.path.dirname(__file__)
+
+
+def test_dump_wall(out, capsys):
+    write_wall(out)
+    path = os.path.join(out, "sample.wll")
+    assert main(["dump", path]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data == dump(path)
+    assert data["format"] == "wall"
+    assert data["metadata"] == {"a": "bar"}
+    t1 = data["tables"]["T1"]
+    assert t1["metadata"] == {"model": "Foo"}
+    assert t1["variables"]["a"] == {"metadata": {"ax": "zed"}, "values": [1.0, 2.0, 1.0]}
+    assert t1["variables"]["inactive"]["values"] == [False, True, False]
+    assert data["objects"]["obj2"]["fields"] == {"name": "Pete", "nationality": "GreatBritisher"}
+    assert data["objects"]["obj2"]["metadata"] == {}
+
+
+@pytest.mark.parametrize("compress", [False, True])
+def test_wall2meld_round_trip(out, compress):
+    write_wall(out)
+    wall = os.path.join(out, "sample.wll")
+    meld = os.path.join(out, "sample.mld")
+    args = ["wall2meld", wall, meld] + (["--compress"] if compress else [])
+    assert main(args) == 0
+    assert detect_format(meld) == "meld"
+    w, m = dump(wall), dump(meld)
+    assert m["format"] == "meld"
+    for d in (w, m):
+        del d["format"]
+    # wall2meld keeps values, metadata and objects; it does not keep which
+    # variables were aliases, which the canonical form does not record either.
+    assert m == w
+
+
+def test_info(out, capsys):
+    write_wall(out)
+    assert main(["info", os.path.join(out, "sample.wll"), os.path.join(DATA, "fullRobot.mld")]) == 0
+    text = capsys.readouterr().out
+    assert "table T1: 4 signals, 3 aliases" in text
+    assert "a = aff(-1.0,2.0)(x)" in text
+    assert "table T1: 2766 variables" in text
+
+
+def test_legacy_python2_meld():
+    """fullRobot.mld was written by the Python 2 implementation (legacy raw strings)."""
+    with open(os.path.join(DATA, "fullRobot.mld"), "rb") as fp:
+        from recon.meld import MeldReader
+        meld = MeldReader(fp)
+        assert sorted(meld.tables()) == ["T1", "T2"]
+        t2 = meld.read_table("T2")
+        assert len(t2.signals()) == 3135
+        time = t2.data("Time")
+        assert len(time) == 557 and time[0] == 0.0
+
+
+def test_not_a_recon_file(out):
+    path = os.path.join(out, "x.bin")
+    with open(path, "wb") as fp:
+        fp.write(b"hello world, not recon")
+    with pytest.raises(IOError):
+        detect_format(path)
