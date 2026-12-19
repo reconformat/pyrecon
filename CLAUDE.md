@@ -55,7 +55,12 @@ python -m pytest tests/test_meld.py -k testCompressedValidMeld1
   `toff: {var: {i, l, t?}}` offsets so one column = one ranged read. `finalize()` writes the header
   with placeholder offsets; each `write()` appends a column/object and patches the in-memory
   header; `close()` rewrites the header in place (it must not grow - see "Header Size" in the spec).
-  `comp: true` means every block after the header is independently bz2-compressed.
+  `comp: true` means every block after the header is an independent bzip2 stream, `comp: "gzip"`
+  an independent gzip member; any other `comp` makes the data unreadable (`UnsupportedCodec`) but
+  the header readable. With gzip, `MeldWriter` shuffles all-float columns into byte planes
+  (`"f": "shuffle"` in `toff`, 7.7): `finalize()` reserves `f` on every variable and `write()`
+  drops it from columns that were not shuffled, so the header only shrinks.
+  `recon/serial.py` holds the codecs, `shuffle`/`unshuffle` (pure Python, slice assignment).
   Aliases share the base signal's `i`/`l` and carry a transform string.
 - `recon/util.py` - length framing and transforms (`inv`, `aff(s,o)` = `x*s + o`).
 - `recon/serial.py` - serializer classes; `MsgPackSerializer` is the one used.
@@ -76,7 +81,7 @@ python -m pytest tests/test_meld.py -k testCompressedValidMeld1
 
 - Writers omit nil and empty optional maps (`fmeta`, `tmeta`, `vmeta`, `als`, `ometa`) and an
   empty transform; meld headers always carry `comp`. Readers treat absent, nil and `{}` alike,
-  ignore unknown keys, and read `comp` as false unless it is `true`.
+  ignore unknown keys. `MeldWriter(compression=True)` writes gzip (`"bzip2"` selectable).
 - `MeldWriter` stores float 64 unless `single=True` (data only; the header is always full
   precision). `dsres2meld` defaults to `single=True`.
 - Transforms: `util.parse_transform` follows the 8.1 grammar exactly and raises ValueError on

@@ -5,7 +5,8 @@ import os
 from typing import IO, Any
 
 from .remote import open_input
-from .serial import MsgPackSerializer
+from .serial import (BZIP2, CODECS, GZIP, SHUFFLE, MsgPackSerializer, UnsupportedCodec,
+                     UnsupportedFilter, comp_codec, header_comp, shuffle as shuffle_block)
 
 from .util import (FileArg, as_map, conv_len, parse_transform, reader_transform, to_numpy,
                    write_len)
@@ -41,12 +42,24 @@ _PLACEHOLDERS = (V_INDHOLD, V_INDHOLD_LARGE)
 _UINT32_MAX = 2**32 - 1
 V_LENGTH = "l"
 V_TRANS = "t"
+V_FILTER = "f"
 
 # Alias
 A_OF = "s"
 
 # Object
 O_METADATA = "ometa"
+
+def _writer_codec(compression):
+    """The codec a MeldWriter's compression argument names (None for none)."""
+    if compression is None or compression is False:
+        return None
+    if compression is True:
+        return GZIP
+    if compression in CODECS:
+        return compression
+    raise ValueError("Unknown compression %r: use True, %r or %r"
+                     % (compression, GZIP, BZIP2))
 
 class MeldNotFinalized(Exception):
     """
@@ -89,10 +102,19 @@ class WriteAfterClose(Exception):
 
 class MeldWriter(object):
     def __init__(self, file: FileArg, metadata: dict[str, Any] | None = None,
-                 compression: bool = False, verbose: bool = False,
-                 single: bool = False, large: bool = False) -> None:
+                 compression: bool | str = False, verbose: bool = False,
+                 single: bool = False, large: bool = False, shuffle: bool = True) -> None:
         """
         This is the constructor for the meld writer.
+
+        compression stores every block compressed (CLARIFICATIONS.md 7):
+        True or "gzip" for gzip (comp "gzip"), "bzip2" for bzip2 (comp
+        true, for readers that predate gzip), False for none.
+
+        With gzip, shuffle=True (the default) stores each column whose
+        values are all float 64 or all float 32 split into byte planes
+        (the "shuffle" filter, 7.7), which usually compresses better.  It
+        is never used with bzip2 or without compression.
 
         Floats are stored as float 64 unless single=True, which stores
         the data (columns and objects) as float 32.  The header, which
@@ -116,11 +138,13 @@ class MeldWriter(object):
 
         self.fp = fp
         self.verbose = verbose
-        self.compression = compression
+        self.codec = _writer_codec(compression)
+        self.compression = self.codec is not None
+        self.shuffle = bool(shuffle) and self.codec == GZIP
         self.tables = {} # table name -> MeldTableWriter
         self.objects = {} # object name -> MeldObjectWriter
         self._metadata = metadata
-        self.ser = DEFSER(compress=self.compression, single=single)
+        self.ser = DEFSER(compress=self.codec, single=single)
         self.hser = DEFSER()  # header: never compressed, never narrowed
         self.large = large
         self.placeholder = V_INDHOLD_LARGE if large else V_INDHOLD
@@ -257,17 +281,20 @@ class MeldWriter(object):
 
     def _write_vector(self, vec, what="a column"):
         """
-        Code to write a vector of data to the stream
+        Code to write a vector of data to the stream.  Returns its offset,
+        its length and whether it was shuffled (7.7).
         """
         base = self.fp.tell()
-        bdata = self.ser.encode_vec(vec)
+        packed = self.ser.pack(vec)
+        shuffled = shuffle_block(packed) if self.shuffle else None
+        bdata = self.ser.seal(packed if shuffled is None else shuffled)
         blen = len(bdata)
         self._check_size(base, blen, what)
         if self.verbose:
             print("Binary data: "+str(repr(bdata)))
             print("Binary len: "+str(blen))
         self.fp.write(bdata)
-        return (base, blen)
+        return (base, blen, shuffled is not None)
 
     def finalize(self) -> None:
         """
@@ -284,12 +311,12 @@ class MeldWriter(object):
         for tname in self.tables:
             table = self.tables[tname]
             index = {} # var name -> header info
+            # With shuffle, every variable starts with "f": a column that
+            # is not shuffled drops it, which only shrinks the header.
             for sig in table.signals:
-                index[sig] = {V_INDEX: self.placeholder,
-                              V_LENGTH: self.placeholder}
+                index[sig] = self._var_entry()
             for alias in table.aliases:
-                index[alias] = {V_INDEX: self.placeholder,
-                                V_LENGTH: self.placeholder}
+                index[alias] = self._var_entry()
                 if V_TRANS in table.aliases[alias]:
                     index[alias][V_TRANS] = table.aliases[alias][V_TRANS]
             theader = {T_VARIABLES: table.variables, T_INDICES: index}
@@ -304,10 +331,16 @@ class MeldWriter(object):
                 oheader[O_METADATA] = self.objects[oname]
             self.header[H_OBJECTS][oname] = oheader
 
-        self.header[H_COMP] = self.compression
+        self.header[H_COMP] = header_comp(self.codec)
 
         self._write_header()
         self.defined = True
+
+    def _var_entry(self):
+        entry = {V_INDEX: self.placeholder, V_LENGTH: self.placeholder}
+        if self.shuffle:
+            entry[V_FILTER] = SHUFFLE
+        return entry
 
     def close(self) -> None:
         """
@@ -443,19 +476,17 @@ class MeldTableWriter(object):
                                     (sig, str(val), str(type(val)), str(self._vtypes[sig])))
 
         # Write the data to disk and return the index and length
-        (base, blen) = self.writer._write_vector(data, "%s in table %s" % (sig, self.name))
+        (base, blen, shuffled) = self.writer._write_vector(
+            data, "%s in table %s" % (sig, self.name))
 
-        # Get the header for this signal and fill in the index and length
-        sighead = self.writer._signal_header(self.name, sig)
-        sighead[V_INDEX] = int(base)
-        sighead[V_LENGTH] = int(blen)
-
-        # Any aliases associated with this signal can now have their
-        # index and length filled in as well
-        for alias in self.alias_map.get(sig, []):
-            ahead = self.writer._signal_header(self.name, alias)
-            ahead[V_INDEX] = int(base)
-            ahead[V_LENGTH] = int(blen)
+        # Fill in the index, length and filter of this signal and of its
+        # aliases, which share its block (7.7)
+        for name in [sig] + self.alias_map.get(sig, []):
+            head = self.writer._signal_header(self.name, name)
+            head[V_INDEX] = int(base)
+            head[V_LENGTH] = int(blen)
+            if not shuffled:
+                head.pop(V_FILTER, None)
 
 class MeldObjectWriter(object):
     """
@@ -527,8 +558,19 @@ class MeldReader(object):
         self.metadata = as_map(self.header.get(H_METADATA))
         self._tables = as_map(self.header.get(H_TABLES))
         self._objects = as_map(self.header.get(H_OBJECTS))
-        self.compression = self.header.get(H_COMP) is True
-        self.ser = DEFSER(compress=self.compression)
+        # comp: absent, false or nil, true (bzip2) or "gzip" (7.1).  Any
+        # other value is a codec this reader does not know: the header
+        # stays readable, the data raises UnsupportedCodec (7.4, 7.5).
+        comp = self.header.get(H_COMP)
+        self.compression = comp is not None and comp is not False
+        self._codec_error = None
+        try:
+            self.codec = comp_codec(comp)
+        except UnsupportedCodec as e:
+            self.codec = comp
+            self._codec_error = e
+        self._filters = isinstance(comp, str)  # filters need a string comp (7.7)
+        self.ser = DEFSER(compress=None if self._codec_error else self.codec)
         if self.verbose:
             print("Compression: "+str(self.compression))
             print("Header = "+str(self.header))
@@ -587,16 +629,26 @@ class MeldReader(object):
             raise NameError("No table named "+table+" found")
         return MeldTableReader(self, table)
 
-    def _block(self, off, what):
-        """Read and decode the block an {i, l} entry points at."""
+    def _block(self, off, what, variable=False):
+        """
+        Read and decode the block an {i, l} entry points at.  A variable's
+        entry may carry a filter (7.7); an object's never does.
+        """
         ind = off.get(V_INDEX)
         blen = off.get(V_LENGTH)
         if (not isinstance(ind, int) or isinstance(ind, bool)
                 or not isinstance(blen, int) or isinstance(blen, bool)):
             # A placeholder left by a writer that never wrote this data (6.4)
             raise MissingData("No data was written for "+what)
+        if self._codec_error is not None:
+            raise UnsupportedCodec("Cannot read %s: %s" % (what, self._codec_error))
+        filt = off.get(V_FILTER) if variable else None
+        if filt is not None and (filt != SHUFFLE or not self._filters):
+            raise UnsupportedFilter("Cannot read %s: unknown filter %r%s (CLARIFICATIONS.md 7.7)"
+                                    % (what, filt, "" if self._filters
+                                       else " in a file without a string comp"))
         self.fp.seek(ind)
-        return self.ser.decode_obj(self.fp, blen)
+        return self.ser.decode_obj(self.fp, blen, filter=filt)
 
     def read_object(self, objname: str) -> MeldObjectReader:
         """
@@ -666,7 +718,7 @@ class MeldTableReader(object):
                                 " found in table "+str(self.table))
         off = self.indices[signal]
         trans = reader_transform(off.get(V_TRANS), signal)
-        data = self.reader._block(off, "%s in table %s" % (signal, self.table))
+        data = self.reader._block(off, "%s in table %s" % (signal, self.table), variable=True)
         if trans is not None:
             data = trans.apply(data)
         return to_numpy(data) if as_numpy else data

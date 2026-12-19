@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **gzip and the shuffle filter** (recon-spec CLARIFICATIONS 7.1, 7.6, 7.7). Readers read
+  `comp: "gzip"` melds and the `"shuffle"` filter on float columns; bzip2 (`comp: true`) is still
+  read. Writers that compress now write gzip by default: `MeldWriter(compression=True)` or
+  `"gzip"`, with `"bzip2"` still available for older readers. With gzip, columns of all float 64
+  or all float 32 values are shuffled into byte planes first (`shuffle=True`, the default).
+  `wall2meld`, `csv2meld` and `dsres2meld` take `shuffle` too, and the command line has
+  `--codec gzip|bzip2` and `--no-shuffle`. **`dsres2meld` now writes gzip** (it wrote bzip2):
+  use `compression="bzip2"` or `--codec bzip2` for readers that only know bzip2.
+- **Unknown codecs are refused** (7.5). A meld whose `comp` is neither absent, `false`, `true`
+  nor `"gzip"` was read as uncompressed; reading its data now raises `recon.UnsupportedCodec`
+  naming the codec, while its header can still be read. An unknown filter raises
+  `recon.UnsupportedFilter`. `recon dump` reports either and exits 1. `recon info` shows a meld's
+  codec. `MeldReader.codec` names it.
+
 - **`recon write SCENARIO OUT`** writes a scenario of recon-spec's read/write matrix
   (`matrix/README.md`), so the matrix can check that every implementation reads what pyrecon
   writes. It exits 3 for float 32 in a wall, or float 32 for only some floats of a meld: pyrecon's

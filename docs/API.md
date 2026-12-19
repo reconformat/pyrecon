@@ -47,9 +47,15 @@ The first request for data reads the whole wall once and keeps it. `WallTableRea
 
 ## Melds (`recon.meld`)
 
-### `MeldWriter(file, metadata=None, compression=False, verbose=False, single=False, large=False)`
+### `MeldWriter(file, metadata=None, compression=False, verbose=False, single=False, large=False, shuffle=True)`
 
-- `compression=True`: every block is bz2-compressed.
+- `compression`: how every block is stored (recon-spec CLARIFICATIONS section 7). `True` or
+  `"gzip"`: gzip (`comp: "gzip"`). `"bzip2"`: bzip2 (`comp: true`), for readers that predate
+  gzip. `False`: uncompressed.
+- `shuffle=True`: with gzip, a column whose values are all float 64 or all float 32 is split into
+  byte planes before it is compressed (the `"shuffle"` filter, CLARIFICATIONS 7.7); an alias
+  carries its base signal's filter. Other columns, objects, bzip2 and uncompressed melds are
+  never shuffled. `shuffle=False` turns it off.
 - `single=True`: floats are stored as float32 (the header stays full precision).
 - `large=True`: reserves room for offsets of 4 GiB or more. Without it, a write that would put data
   past 4 GiB raises `ValueError` before writing anything.
@@ -71,17 +77,24 @@ The first request for data reads the whole wall once and keeps it. `WallTableRea
 | `MeldTableReader.signals()` / `variables()` | Every variable, aliases included. |
 | `MeldTableReader.data(name, as_numpy=False)` | Reads one column (one ranged request over HTTP). |
 | `MeldTableReader.metadata`, `vmetadata(name)`, `transform_string(name)` | Metadata, and the transform applied to a variable. |
+| `compression`, `codec` | Whether the blocks are compressed, and how: `None`, `"gzip"` or `"bzip2"` (or, for a codec pyrecon does not know, the header's `comp` value). |
 
 `recon.meld.MissingData` is raised for a variable or object whose data was never written.
+
+`recon.UnsupportedCodec` is raised when data is read from a meld whose `comp` names a codec pyrecon
+does not know (CLARIFICATIONS 7.5): such a meld still opens, and its names and metadata can be
+read. Its subclass `recon.UnsupportedFilter` is raised for a variable whose filter (`f`) is not
+`"shuffle"`, or that has a filter in a meld without a string `comp` (7.7). `recon dump` reports
+either and exits 1.
 
 ## Conversion
 
 | Function | |
 |---|---|
-| `recon.trans.wall2meld(wall, meld, compression=False, large=None)` | `large` defaults to on for walls of 2 GiB or more. |
-| `recon.trans.dsres2meld(mat, meld, verbose=False, compression=True, single=True, large=None)` | A Dymola `.mat` result file (needs the `dsres` extra). |
+| `recon.trans.wall2meld(wall, meld, compression=False, large=None, shuffle=True)` | `large` defaults to on for walls of 2 GiB or more. `compression` and `shuffle` as for `MeldWriter`. |
+| `recon.trans.dsres2meld(mat, meld, verbose=False, compression=True, single=True, large=None, shuffle=True)` | A Dymola `.mat` result file (needs the `dsres` extra). Gzip with shuffled columns by default. |
 | `csv2wall(csv, wall, table="csv", header=str, value=float, metadata=None, flush_every=1000, **csv_options)` | Streams rows. |
-| `csv2meld(csv, meld, table="csv", header=str, value=float, metadata=None, compression=False, single=False, large=False, **csv_options)` | Reads the CSV, then writes the columns. |
+| `csv2meld(csv, meld, table="csv", header=str, value=float, metadata=None, compression=False, single=False, large=False, shuffle=True, **csv_options)` | Reads the CSV, then writes the columns. |
 | `to_csv(reader, csv, table=None, variables=None, **csv_options)` | One table of an open `WallReader` or `MeldReader`. |
 | `recon.csvio.auto_value`, `recon.csvio.strip_units` | `value=` and `header=` helpers: keep int/bool/text; drop a trailing `[unit]`. |
 | `dump(file)` | The canonical structure the conformance fixtures use (JSON-ready). |
