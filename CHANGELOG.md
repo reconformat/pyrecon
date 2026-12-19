@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **`recon write SCENARIO OUT`** writes a scenario of recon-spec's read/write matrix
+  (`matrix/README.md`), so the matrix can check that every implementation reads what pyrecon
+  writes. It exits 3 for float 32 in a wall, or float 32 for only some floats of a meld: pyrecon's
+  `single` narrows a whole meld.
+
 ## 0.4.0
 
 The first release since 0.3.0 (Python 2). Files from 0.3.0 can still be read.
