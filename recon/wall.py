@@ -1,8 +1,11 @@
+from __future__ import annotations
+
 import os
+from typing import IO, Any
 
 from .serial import MsgPackSerializer
 
-from .util import write_len, read_len, parse_transform
+from .util import FileArg, Transform, write_len, read_len, parse_transform
 
 # This is a unique ID that every wall file starts with so
 # it can be identified/verified.
@@ -45,7 +48,8 @@ class WallWriter(object):
     largely pythonic API for doing so.
     """
 
-    def __init__(self, file, metadata={}, verbose=False):
+    def __init__(self, file: FileArg, metadata: dict[str, Any] = {},
+                 verbose: bool = False) -> None:
         """
         Constructor for a WallWriter.  The file-like object fp only
         needs to support the 'write' method.
@@ -72,10 +76,10 @@ class WallWriter(object):
         self.buffered_fields = [] # [{objname -> {field -> value}}]
         self.ser = DEFSER()
 
-    def __enter__(self):
+    def __enter__(self) -> WallWriter:
         return self
 
-    def __exit__(self, type, value, traceback):
+    def __exit__(self, type: Any, value: Any, traceback: Any) -> None:
         self.close()
 
     def _check_name(self, name):
@@ -88,7 +92,7 @@ class WallWriter(object):
         if name in self.objects:
             raise KeyError("Wall already contains an object named "+name)
 
-    def add_table(self, name, metadata=None):
+    def add_table(self, name: str, metadata: dict[str, Any] | None = None) -> WallTableWriter:
         """
         This adds a new table to the wall.  If the wall has been
         finalized, this will generated a FinalizedWall exception.  If
@@ -107,7 +111,7 @@ class WallWriter(object):
         self.tables[name] = table
         return table
 
-    def add_object(self, name, metadata=None):
+    def add_object(self, name: str, metadata: dict[str, Any] | None = None) -> WallObjectWriter:
         """
         This adds a new object to the wall.  If the wall has been
         finalized, this will generated a FinalizedWall exception.  If
@@ -144,7 +148,7 @@ class WallWriter(object):
             raise NotFinalized("Must finalize the wall before adding fields")
         self.buffered_fields.append((name, kwargs))
 
-    def finalize(self):
+    def finalize(self) -> None:
         """
         This method is called when all tables and objects have been
         defined.  Once called, it is not possible to add new tables or
@@ -189,7 +193,7 @@ class WallWriter(object):
         self.fp.write(bhead)
         self.defined = True
 
-    def flush(self):
+    def flush(self) -> None:
         """
         This flushes any pending rows of fields.
         """
@@ -208,7 +212,7 @@ class WallWriter(object):
         self.buffered_rows = []
         self.buffered_fields = []
 
-    def close(self):
+    def close(self) -> None:
         # We close the file pointer IF we created it.  Otherwise,
         # we do nothing
         if self.shouldClose:
@@ -236,7 +240,8 @@ class WallTableWriter(object):
         if name in self.signals:
             raise KeyError("'"+name+"' is already the name of a signal in table "+self.name)
 
-    def add_signal(self, signal, metadata=None, vtype=None):
+    def add_signal(self, signal: str, metadata: dict[str, Any] | None = None,
+                   vtype: type | None = None) -> None:
         """
         Used to add a signal to a table.
 
@@ -252,7 +257,8 @@ class WallTableWriter(object):
                 raise TypeError("Type specifier '"+str(vtype)+"' is not a type")
             self._vtypes[signal] = vtype
 
-    def add_alias(self, alias, of, transform=None, metadata=None):
+    def add_alias(self, alias: str, of: str, transform: str | None = None,
+                  metadata: dict[str, Any] | None = None) -> None:
         """
         Defines an alias associated with a specific table.  The
         arguments are the name of the alias, the variable it is an
@@ -277,7 +283,7 @@ class WallTableWriter(object):
         if metadata!=None:
             self._vmd[alias]=metadata
 
-    def add_row(self, *args, **kwargs):
+    def add_row(self, *args: Any, **kwargs: Any) -> None:
         """
         This method transforms its arguments (in either positional or
         keyword form) into a row which it then passes back to the
@@ -333,7 +339,7 @@ class WallObjectWriter(object):
         self.writer = writer
         self.name = name
         self._metadata = metadata
-    def add_fields(self, **kwargs):
+    def add_fields(self, **kwargs: Any) -> None:
         """
         This calls the TableWriter and instructs it to add a field.
         """
@@ -343,7 +349,7 @@ class WallReader(object):
     """
     This class is used to read a wall file.
     """
-    def __init__(self, file, verbose=False):
+    def __init__(self, file: FileArg, verbose: bool = False) -> None:
         """
         This is the constructor for the wall reader.  The file like
         'fp' object must support the read, tell and seek methods.
@@ -382,13 +388,13 @@ class WallReader(object):
         # Record where the end of the header is.
         self.start = fp.tell()
 
-    def __enter__(self):
+    def __enter__(self) -> WallReader:
         return self
 
-    def __exit__(self, type, value, traceback):
+    def __exit__(self, type: Any, value: Any, traceback: Any) -> None:
         self.close()
 
-    def asJSON(self, fp):
+    def asJSON(self, fp: IO[str]) -> None:
         """
         This function outputs the wall file in a JSON like
         format (to conform to the format discussed in the
@@ -414,7 +420,7 @@ class WallReader(object):
             render["fields"] = obj.data
             render["metadata"] = obj.metadata
             json.dump(render, fp, indent=4)
-    def objects(self):
+    def objects(self) -> list[str]:
         """
         Returns the set of objects in this file.
         """
@@ -426,11 +432,11 @@ class WallReader(object):
             return set()
         return list(self.header[H_OBJECTS].keys())
 
-    def tables(self):
+    def tables(self) -> list[str]:
         """
-        Returns the set of tabls in this file.
+        Returns the names of the tables in this file.
         """
-        return self.header[H_TABLES]
+        return list(self.header[H_TABLES].keys())
 
     def _read_entries(self, name):
         """
@@ -460,7 +466,7 @@ class WallReader(object):
             rowlen = read_len(self.fp, ignoreEOF=True, verbose=self.verbose)
         return ret
 
-    def read_object(self, name):
+    def read_object(self, name: str) -> WallObjectReader:
         """
         This method extracts the named object.
         """
@@ -470,7 +476,7 @@ class WallReader(object):
                                (str(self.header[H_OBJECTS]),))
         return WallObjectReader(self, name, self.header[H_OBJECTS][name])
 
-    def read_table(self, name):
+    def read_table(self, name: str) -> WallTableReader:
         """
         This method extracts the named table
         """
@@ -480,7 +486,7 @@ class WallReader(object):
                                (str(self.header[H_TABLES]),))
         return WallTableReader(self, name, self.header[H_TABLES][name])
 
-    def close(self):
+    def close(self) -> None:
         # We close the file pointer IF we created it.  Otherwise,
         # we do nothing
         if self.shouldClose:
@@ -500,46 +506,46 @@ class WallTableReader(object):
         self.header = header
         self.metadata = self.header[T_METADATA]
         self.var_metadata = self.header[T_VMETADATA]
-    def signals(self):
+    def signals(self) -> list[str]:
         """
         Signals in this table
         """
         return self.header[T_SIGNALS]
 
-    def aliases(self):
+    def aliases(self) -> list[str]:
         """
         Aliases in this table
         """
         return list(self.header[T_ALIASES].keys())
 
-    def variables(self):
+    def variables(self) -> list[str]:
         """
         Variables in this table (signals + aliases)
         """
         return self.signals()+self.aliases()
 
-    def alias_of(self, name):
+    def alias_of(self, name: str) -> str:
         """
         Indicate what a given alias is an alias of
         """
         return self.header[T_ALIASES][name][A_OF]
 
-    def alias_transform(self, name):
+    def alias_transform(self, name: str) -> Transform | None:
         """
         Transformation **object** between alias and base signal
         """
         return parse_transform(self.header[T_ALIASES][name].get(V_TRANS, None))
 
-    def alias_transform_string(self, name):
+    def alias_transform_string(self, name: str) -> str | None:
         """
-        Transformation **object** between alias and base signal
+        Transformation string between alias and base signal
         """
         return self.header[T_ALIASES][name].get(V_TRANS, None)
 
-    def vmetadata(self, name):
+    def vmetadata(self, name: str) -> dict[str, Any] | None:
         return self.var_metadata.get(name, None)
 
-    def data(self, name):
+    def data(self, name: str) -> list[Any]:
         """
         Get the data for a given variable (signal or alias)
         """

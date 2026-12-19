@@ -1,9 +1,12 @@
+from __future__ import annotations
+
 import io
 import os
+from typing import IO, Any
 
 from .serial import MsgPackSerializer
 
-from .util import write_len, read_len, conv_len, parse_transform
+from .util import FileArg, write_len, read_len, conv_len, parse_transform
 
 DEFSER = MsgPackSerializer
 
@@ -78,8 +81,9 @@ class WriteAfterClose(Exception):
     pass
 
 class MeldWriter(object):
-    def __init__(self, file, metadata={}, compression=False,
-                 verbose=False, single=False):
+    def __init__(self, file: FileArg, metadata: dict[str, Any] = {},
+                 compression: bool = False, verbose: bool = False,
+                 single: bool = False) -> None:
         """
         This is the constructor for the meld writer.
 
@@ -109,10 +113,10 @@ class MeldWriter(object):
         self.headlen = None
         self.closed = False
 
-    def __enter__(self):
+    def __enter__(self) -> MeldWriter:
         return self
 
-    def __exit__(self, type, value, traceback):
+    def __exit__(self, type: Any, value: Any, traceback: Any) -> None:
         self.close()
 
     def _check_names(self, name):
@@ -125,7 +129,7 @@ class MeldWriter(object):
         if name in self.objects:
             raise NameError("Wall already contains an object named "+name)
 
-    def add_table(self, name, metadata={}):
+    def add_table(self, name: str, metadata: dict[str, Any] = {}) -> MeldTableWriter:
         """
         Method for adding a new table to the meld.
 
@@ -138,7 +142,7 @@ class MeldWriter(object):
         self.tables[name] = table
         return table
 
-    def add_object(self, name, metadata={}):
+    def add_object(self, name: str, metadata: dict[str, Any] = {}) -> MeldObjectWriter:
         """
         Method for adding a new object to the meld
 
@@ -237,7 +241,7 @@ class MeldWriter(object):
         self.fp.write(bdata)
         return (base, blen)
 
-    def finalize(self):
+    def finalize(self) -> None:
         """
         Finalize the meld (i.e. the header structure).  We may change
         values in the header in the future (in fact, we almost certainly
@@ -271,7 +275,7 @@ class MeldWriter(object):
         self._write_header()
         self.defined = True
 
-    def close(self):
+    def close(self) -> None:
         """
         Close this meld for any more writing.
         """
@@ -322,7 +326,8 @@ class MeldTableWriter(object):
         if name in self.aliases:
             raise NameError("Table already contains an alias named "+name)
 
-    def add_signal(self, name, metadata=None, vtype=None):
+    def add_signal(self, name: str, metadata: dict[str, Any] | None = None,
+                   vtype: type | None = None) -> None:
         """
         Used to add a signal to a table.
 
@@ -342,7 +347,8 @@ class MeldTableWriter(object):
                 raise TypeError("Type specifier '"+str(vtype)+"' is not a type")
             self._vtypes[name] = vtype
 
-    def add_alias(self, alias, of, transform=None, metadata=None):
+    def add_alias(self, alias: str, of: str, transform: str | None = None,
+                  metadata: dict[str, Any] | None = None) -> None:
         """
         Code to add an alias to this table.
 
@@ -374,7 +380,7 @@ class MeldTableWriter(object):
         if metadata!=None:
             self._vmd[alias] = metadata
 
-    def write(self, sig, data):
+    def write(self, sig: str, data: list[Any]) -> None:
         """
         Used to write data (i.e. a column) to this table.
         """
@@ -421,7 +427,7 @@ class MeldObjectWriter(object):
         self.name = name
         self.metadata = metadata
 
-    def write(self, **kwargs):
+    def write(self, **kwargs: Any) -> None:
         """
         Write keyword arguments as fields for the specified object.
         """
@@ -438,7 +444,8 @@ class MeldReader(object):
     """
     This class is used for reading melds
     """
-    def __init__(self, file, verbose=False, inmemory=False):
+    def __init__(self, file: FileArg, verbose: bool = False,
+                 inmemory: bool = False) -> None:
         """
         Reads the header information (two reads, one for size and one
         for rest of header).
@@ -483,13 +490,13 @@ class MeldReader(object):
         if self.verbose:
             print("Header = "+str(self.header))
 
-    def __enter__(self):
+    def __enter__(self) -> MeldReader:
         return self
 
-    def __exit__(self, type, value, traceback):
+    def __exit__(self, type: Any, value: Any, traceback: Any) -> None:
         self.close()
 
-    def asJSON(self, fp):
+    def asJSON(self, fp: IO[str]) -> None:
         """
         This function outputs the wall file in a JSON like
         format (to conform to the format discussed in the
@@ -516,7 +523,7 @@ class MeldReader(object):
             render["metadata"] = obj.metadata
             json.dump(render, fp, indent=4)
 
-    def report(self):
+    def report(self) -> dict[str, Any]:
         """
         A little helper routine to write out some basic information about
         how size is allocated.  Not polished and not really for public
@@ -539,18 +546,18 @@ class MeldReader(object):
             ret[table] = signal_map
         return ret
 
-    def tables(self):
+    def tables(self) -> list[str]:
         """
         List of tables in this meld
         """
         return list(self.header[H_TABLES].keys())
 
-    def objects(self):
+    def objects(self) -> list[str]:
         """
         List of objects in this meld
         """
         return list(self.header[H_OBJECTS].keys())
-    def read_table(self, table):
+    def read_table(self, table: str) -> MeldTableReader:
         """
         Reads a table from the meld
         """
@@ -558,7 +565,7 @@ class MeldReader(object):
             raise NameError("No table named "+table+" found");
         return MeldTableReader(self, table)
 
-    def read_object(self, objname):
+    def read_object(self, objname: str) -> MeldObjectReader:
         """
         Reads an object from the meld
         """
@@ -571,7 +578,7 @@ class MeldReader(object):
         data = self.ser.decode_obj(self.fp, blen)
         return MeldObjectReader(data, metadata)
 
-    def close(self):
+    def close(self) -> None:
         if self.shouldClose:
             self.fp.close()
 
@@ -591,13 +598,13 @@ class MeldTableReader(object):
         self.var_metadata = self.reader.header[H_TABLES][table][T_VMETADATA]
 
 
-    def signals(self):
+    def signals(self) -> list[str]:
         """
         Signals in this table.
         """
         return self.signames
 
-    def data(self, signal):
+    def data(self, signal: str) -> list[Any]:
         """
         Data (in this table) associated with a specific signal name
         """

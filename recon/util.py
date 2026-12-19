@@ -1,4 +1,11 @@
+from __future__ import annotations
+
+import os
 import struct
+from typing import IO, Union
+
+#: A file name, a path, or an open binary file object.
+FileArg = Union[str, "os.PathLike[str]", IO[bytes]]
 
 def write_len(fp, l):
     """
@@ -64,7 +71,9 @@ class AffineTransform:
                 return x
         return [sfunc(x) for x in data]
 
-def parse_transform(t):
+Transform = Union["InvTransform", "AffineTransform"]
+
+def parse_transform(t: object) -> Transform | None:
     if t is None:
         return None
     if isinstance(t, bytes):

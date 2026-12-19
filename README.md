@@ -24,14 +24,42 @@ format (at least not without making the implementation extremely
 complicated and involving lots of extra writes).  So we opted to
 specify two file formats that could easily be converted.
 
-## Dependencies
+## Installation
 
-This package requires Python 3.10 or later and the
-[`msgpack`](https://pypi.org/project/msgpack/) package (1.0 or later).
-Converting Dymola `dsres` files (`dsres2meld`) also needs `numpy` and
-`DyMat`.
+Requires Python 3.10 or later. The only dependency is
+[`msgpack`](https://pypi.org/project/msgpack/) 1.1 or later.
+
+```
+pip install "pyrecon @ git+https://github.com/reconformat/pyrecon"
+pip install "pyrecon[dsres] @ git+https://github.com/reconformat/pyrecon"   # adds numpy and DyMat for dsres2meld
+```
 
 Files written by the original Python 2 implementation can still be read.
+
+## Command line
+
+```
+recon info FILE...           # tables, signals, aliases and objects, without reading data
+recon dump FILE              # the whole file as canonical JSON (the conformance-fixture format)
+recon wall2meld [--compress] WALL MELD
+recon dsres2meld [--no-compress] [--double] MAT MELD
+```
+
+## Library
+
+```python
+from recon import WallWriter, MeldReader
+
+with WallWriter("run.wll", metadata={"model": "Robot"}) as wall:
+    table = wall.add_table("T1")
+    table.add_signal("time")
+    table.add_signal("x", metadata={"units": "m"})
+    table.add_alias("minus_x", "x", transform="inv")
+    wall.finalize()
+    for i in range(10):
+        table.add_row(time=0.1 * i, x=float(i))
+    wall.flush()
+```
 
 ## The "Wall" Format
 

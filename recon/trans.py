@@ -1,13 +1,17 @@
+from __future__ import annotations
+
+from .util import FileArg
 from .wall import WallReader, WallWriter
 from .meld import MeldReader, MeldWriter
 
-def wall2meld(wfp, mfp):
+def wall2meld(wfp: FileArg, mfp: FileArg, compression: bool = False) -> None:
     """
     This function reads a wall file in and converts it to a
-    meld file.
+    meld file.  With compression=True every block of the meld is
+    bz2-compressed.
     """
     wall = WallReader(wfp)
-    meld = MeldWriter(mfp, metadata=wall.metadata)
+    meld = MeldWriter(mfp, metadata=wall.metadata, compression=compression)
 
     objects = {}
     tables = {}
@@ -53,8 +57,10 @@ def wall2meld(wfp, mfp):
             mtable.write(signal, wtable.data(signal))
 
     meld.close()
+    wall.close()
 
-def dsres2meld(df, mfp, verbose=False, compression=True, single=True):
+def dsres2meld(df: str, mfp: FileArg, verbose: bool = False,
+               compression: bool = True, single: bool = True) -> None:
     """
     This function reads in a file in 'dsres' format and then writes it
     back out in meld format.  Note there is a dependency in this code
