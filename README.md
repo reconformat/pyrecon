@@ -26,40 +26,113 @@ specify two file formats that could easily be converted.
 
 ## Installation
 
-Requires Python 3.10 or later. The only dependency is
+Requires Python 3.10 or later. The only required dependency is
 [`msgpack`](https://pypi.org/project/msgpack/) 1.1 or later.
 
 ```
-pip install "pyrecon @ git+https://github.com/reconformat/pyrecon"
-pip install "pyrecon[dsres] @ git+https://github.com/reconformat/pyrecon"   # adds numpy and DyMat for dsres2meld
+pip install pyrecon
+pip install "pyrecon[numpy]"    # data(..., as_numpy=True)
+pip install "pyrecon[dsres]"    # numpy and DyMat, for dsres2meld
 ```
 
-Files written by the original Python 2 implementation can still be read.
+Files written by the original Python 2 implementation (pyrecon 0.3) can still be read.
 
 ## Command line
 
 ```
-recon info FILE...           # tables, signals, aliases and objects, without reading data
-recon dump FILE              # the whole file as canonical JSON (the conformance-fixture format)
-recon wall2meld [--compress] WALL MELD
-recon dsres2meld [--no-compress] [--double] MAT MELD
+recon info FILE...                 # tables, variables and objects, without reading data
+recon dump FILE                    # the whole file as canonical JSON (the conformance-fixture format)
+recon tocsv FILE CSV [--table T] [--variables a,b,...]
+recon wall2meld [--compress] [--large] WALL MELD
+recon csv2wall [--auto] [--strip-units] [--delimiter D] [--table T] CSV WALL
+recon csv2meld [--auto] [--strip-units] [--delimiter D] [--table T] [--compress] [--single] CSV MELD
+recon dsres2meld [--no-compress] [--double] [--large] MAT MELD
 ```
+
+`FILE` may be an `http://` or `https://` URL. `CSV` may be `-` for standard input or output.
 
 ## Library
 
+Write a wall while a simulation runs. Declare everything first, then add rows:
+
 ```python
-from recon import WallWriter, MeldReader
+from recon import WallWriter
 
 with WallWriter("run.wll", metadata={"model": "Robot"}) as wall:
     table = wall.add_table("T1")
     table.add_signal("time")
     table.add_signal("x", metadata={"units": "m"})
-    table.add_alias("minus_x", "x", transform="inv")
+    table.add_alias("minus_x", "x", transform="inv")      # or "aff(scale,offset)"
+    status = wall.add_object("status")
     wall.finalize()
     for i in range(10):
         table.add_row(time=0.1 * i, x=float(i))
-    wall.flush()
+        wall.flush()                                       # make the rows durable
+    status.add_fields(converged=True)
 ```
+
+Convert it to a meld, then read single variables. A meld URL is read with HTTP Range requests:
+one request opens the file, and each column is one more.
+
+```python
+from recon import MeldReader
+from recon.trans import wall2meld
+
+wall2meld("run.wll", "run.mld")
+
+with MeldReader("run.mld") as meld:          # or "https://example.com/run.mld"
+    t = meld.read_table("T1")
+    print(t.signals())                       # ['time', 'x', 'minus_x']
+    x = t.data("minus_x")                    # [-0.0, -1.0, ...], transform applied
+    x = t.data("x", as_numpy=True)           # numpy array (numpy extra)
+    print(meld.read_object("status").data)
+```
+
+Write a meld directly, one column at a time:
+
+```python
+from recon import MeldWriter
+
+with MeldWriter("out.mld", compression=True) as meld:   # large=True for files of 4 GiB or more
+    t = meld.add_table("T1")
+    t.add_signal("time")
+    t.add_signal("x")
+    meld.finalize()
+    t.write("time", [0.0, 0.1, 0.2])
+    t.write("x", [1.0, 2.0, 3.0])
+```
+
+CSV in and out:
+
+```python
+from recon import MeldReader, csv2meld, to_csv
+from recon.csvio import strip_units
+
+csv2meld("results.txt", "results.mld", delimiter="\t", header=strip_units)
+with MeldReader("results.mld") as meld:
+    to_csv(meld, "time_and_w.csv", variables=["time", "J1.w"])
+```
+
+See [docs/API.md](https://github.com/reconformat/pyrecon/blob/master/docs/API.md) for the full API and [CHANGELOG.md](https://github.com/reconformat/pyrecon/blob/master/CHANGELOG.md) for changes.
+
+### Damaged files
+
+- A wall whose last entry was cut short (a writer that crashed) is read up to that entry. A
+  `recon.util.ReconWarning` is issued and `WallReader.truncated` is set.
+- An alias whose transform cannot be parsed reads as its base signal's values, with a
+  `ReconWarning`.
+- A meld variable whose data was never written raises `recon.meld.MissingData`.
+
+## Development
+
+```
+pip install -e ".[test,dsres]"
+python -m pytest
+python ../recon-spec/tools/check.py recon dump      # conformance fixtures, from a recon-spec checkout
+```
+
+Releases are published to PyPI by `.github/workflows/release.yml` when a `v*` tag is pushed (see
+[docs/RELEASING.md](https://github.com/reconformat/pyrecon/blob/master/docs/RELEASING.md)).
 
 ## The "Wall" Format
 

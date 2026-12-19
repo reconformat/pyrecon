@@ -116,3 +116,4 @@ def test_transform_fast_and_slow_paths(text, data, expected):
     result = parse_transform(text).apply(data)
     assert result == expected
     assert [type(x) for x in result] == [type(x) for x in expected]
+
