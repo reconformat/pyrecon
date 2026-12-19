@@ -7,8 +7,10 @@ from typing import IO, Any
 
 from .serial import MsgPackSerializer
 
+import msgpack
+
 from .util import (FileArg, ReconWarning, Transform, as_map, parse_transform,
-                   reader_transform, write_len)
+                   reader_transform, to_numpy, write_len)
 
 # This is a unique ID that every wall file starts with so
 # it can be identified/verified.
@@ -369,6 +371,10 @@ class WallReader(object):
     """
     This class is used to read a wall file.
 
+    The first request for data reads every entry once and keeps each
+    table's rows and each object's fields in memory, so reading further
+    columns costs no further I/O.
+
     A wall that ends in an incomplete entry (an interrupted writer), or
     in an entry that cannot be decoded, is read up to its last complete
     entry with a ReconWarning (CLARIFICATIONS.md section 9); the
@@ -417,10 +423,11 @@ class WallReader(object):
         if self.verbose:
             print("header = "+str(self.header))
 
-        # Record where the end of the header is, and where the file ends.
+        # Record where the end of the header is.
         self.start = self.fp.tell()
-        self.fp.seek(0, os.SEEK_END)
-        self.size = self.fp.tell()
+        # Filled by _load() on the first request for data
+        self._rows = None    # table name -> list of rows
+        self._fields = None  # object name -> fields, entries applied in order
 
     def __enter__(self) -> WallReader:
         return self
@@ -447,48 +454,79 @@ class WallReader(object):
         """
         return list(self._tables.keys())
 
-    def _stop(self, why):
+    def _stop(self, pos, why):
         self.truncated = True
-        warnings.warn("Wall file %s; reading it up to its last complete entry" % why,
-                      ReconWarning, stacklevel=4)
+        warnings.warn("Wall file %s at byte %d; reading it up to its last complete entry"
+                      % (why, pos), ReconWarning, stacklevel=5)
 
-    def _read_entries(self, name):
+    def _load(self):
         """
-        Since this file format is journaled, this internal method is
-        used to sweep through entries and find the ones that match the
-        named entity.  Only the matching objects are retained and
-        returned to the caller for processing.
+        Read every entry once: rows by table, fields by object.  Entries for
+        names the header does not declare are ignored (5.1.4).
         """
-        ret = []
-
-        # Position the file just after the header
-        pos = self.start
-        self.fp.seek(pos)
-        while pos < self.size:
-            lbytes = self.fp.read(4)
-            if len(lbytes) != 4:
-                self._stop("ends inside an entry length")
+        if self._rows is not None:
+            return
+        rows = {name: [] for name in self._tables}
+        width = {name: len(t[T_SIGNALS]) for name, t in self._tables.items()}
+        fields = {name: {} for name in self._objects}
+        self.fp.seek(self.start)
+        data = memoryview(self.fp.read())
+        unpack = msgpack.unpackb
+        pos, end = 0, len(data)
+        while pos < end:
+            if end - pos < 4:
+                self._stop(self.start + pos, "ends inside an entry length")
                 break
-            rowlen = struct.unpack("!L", lbytes)[0]
-            if rowlen > self.size - pos - 4:
-                self._stop("ends inside an entry (%d bytes declared, %d left)"
-                           % (rowlen, self.size - pos - 4))
+            rowlen = int.from_bytes(data[pos:pos + 4], "big")
+            if rowlen > end - pos - 4:
+                self._stop(self.start + pos, "ends inside an entry (%d bytes declared, %d left)"
+                           % (rowlen, end - pos - 4))
                 break
             try:
-                row = self.ser.decode_obj(self.fp, length=rowlen, verbose=self.verbose)
+                entry = unpack(data[pos + 4:pos + 4 + rowlen], raw=False,
+                               strict_map_key=False, unicode_errors="replace")
             except ValueError as e:
-                self._stop("has an entry that cannot be decoded at byte %d (%s)" % (pos, e))
+                self._stop(self.start + pos, "has an entry that cannot be decoded (%s)" % (e,))
                 break
-            if not isinstance(row, dict):
-                self._stop("has an entry that is not a map at byte %d" % (pos,))
+            if not isinstance(entry, dict):
+                self._stop(self.start + pos, "has an entry that is not a map")
                 break
+            for name, value in entry.items():
+                if name in rows:
+                    if not isinstance(value, list) or len(value) != width[name]:
+                        raise IOError("Row for table %s at byte %d has %s values, expected %d"
+                                      % (name, self.start + pos,
+                                         len(value) if isinstance(value, list) else "no",
+                                         width[name]))
+                    rows[name].append(value)
+                elif name in fields and isinstance(value, dict):
+                    # A later value for a field replaces an earlier one (5.1.5)
+                    fields[name].update(value)
             pos += 4 + rowlen
-            # All entries have a single key which is the name of the entity
-            # (table or object) that they apply to.  Entries for other names
-            # are ignored (5.1.4).
-            if name in row:
-                ret.append(row[name])
-        return ret
+        self._rows, self._fields = rows, fields
+
+    def _forget(self, table):
+        """Drop a table's data from memory (used by wall2meld)."""
+        if self._rows is not None:
+            self._rows[table] = []
+
+    def _column(self, table, index):
+        """
+        One column of a table.  The first call transposes the table's rows
+        into columns (replacing them, so memory does not double).
+        """
+        self._load()
+        rows = self._rows[table]
+        if not isinstance(rows, tuple):
+            width = len(self._tables[table][T_SIGNALS])
+            rows = tuple(zip(*rows)) if rows else ((),) * width
+            self._rows[table] = rows
+        return list(rows[index])
+
+    def _read_entries(self, name):
+        """The field entries of an object (applied in order)."""
+        self._load()
+        return [self._fields[name]] if name in self._fields else []
 
     def read_object(self, name: str) -> WallObjectReader:
         """
@@ -571,9 +609,10 @@ class WallTableReader(object):
     def vmetadata(self, name: str) -> dict[str, Any] | None:
         return self.var_metadata.get(name, None)
 
-    def data(self, name: str) -> list[Any]:
+    def data(self, name: str, as_numpy: bool = False) -> Any:
         """
-        Get the data for a given variable (signal or alias)
+        Get the data for a given variable (signal or alias), as a list or,
+        with as_numpy=True, a numpy array.
         """
         if name in self._signals:
             signal = name
@@ -586,10 +625,10 @@ class WallTableReader(object):
         else:
             raise NameError("No signal or alias named "+name)
         index = self._signals.index(signal)
-        ret = [x[index] for x in self.reader._read_entries(self.name)]
-        if trans is None:
-            return ret
-        return trans.apply(ret)
+        ret = self.reader._column(self.name, index)
+        if trans is not None:
+            ret = trans.apply(ret)
+        return to_numpy(ret) if as_numpy else ret
 
 class WallObjectReader(object):
     def __init__(self, reader, name, header):
