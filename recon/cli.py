@@ -68,6 +68,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = sub.add_parser("dump", help="print a file as canonical JSON")
     p.add_argument("file")
 
+    p = sub.add_parser("write", help="write a recon-spec matrix scenario (exit 3 if not supported)")
+    p.add_argument("scenario", help="the scenario, as msgpack")
+    p.add_argument("out", help="the file to write: a wall if it ends in .wll, else a meld")
+
     p = sub.add_parser("wall2meld", help="convert a wall file to a meld file")
     p.add_argument("wall")
     p.add_argument("meld")
@@ -111,6 +115,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(encoding="utf-8")  # names may be any Unicode
         write_json(dump(args.file), sys.stdout)
+        return 0
+    if args.command == "write":
+        import msgpack
+        from .scenario import Unsupported, write_scenario
+        with open(args.scenario, "rb") as fp:
+            scenario = msgpack.unpackb(fp.read(), raw=False, strict_map_key=False)
+        try:
+            write_scenario(scenario, args.out, "wall" if args.out.endswith(".wll") else "meld")
+        except Unsupported as e:
+            print("not supported: %s" % e, file=sys.stderr)
+            return 3
         return 0
     if args.command == "wall2meld":
         from .trans import wall2meld

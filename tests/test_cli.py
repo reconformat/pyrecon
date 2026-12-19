@@ -71,3 +71,50 @@ def test_not_a_recon_file(out):
         fp.write(b"hello world, not recon")
     with pytest.raises(IOError):
         detect_format(path)
+
+
+SCENARIO = {
+    "metadata": {"title": "s"},
+    "tables": [{
+        "name": "T",
+        "metadata": {"solver": "x"},
+        "signals": [{"name": "time", "type": "float64", "metadata": {"units": "s"}},
+                    {"name": "n", "type": "int"},
+                    {"name": "b", "type": "bool"},
+                    {"name": "s", "type": "string"}],
+        "aliases": [{"name": "m", "of": "n", "transform": "inv", "metadata": {}}],
+        "rows": [[0.0, 1, True, "a"], [0.5, 2**63 + 1, False, "é"]],
+    }],
+    "objects": [{"name": "O", "metadata": {}, "fields": [{"a": 1}, {"a": 2, "b": "x"}]}],
+}
+
+
+@pytest.mark.parametrize("ext", ["wll", "mld"])
+def test_write_scenario(out, capsys, ext):
+    import msgpack
+    spath = os.path.join(out, "s.msgpack")
+    with open(spath, "wb") as f:
+        f.write(msgpack.packb(SCENARIO))
+    path = os.path.join(out, "s." + ext)
+    assert main(["write", spath, path]) == 0
+    data = dump(path)
+    assert data["metadata"] == {"title": "s"}
+    t = data["tables"]["T"]
+    assert t["metadata"] == {"solver": "x"}
+    assert t["variables"]["time"] == {"metadata": {"units": "s"}, "values": [0.0, 0.5]}
+    assert t["variables"]["n"]["values"] == [1, 2**63 + 1]
+    assert t["variables"]["b"]["values"] == [True, False]
+    assert t["variables"]["s"]["values"] == ["a", "é"]
+    assert data["objects"]["O"]["fields"] == {"a": 2, "b": "x"}
+
+
+def test_write_unsupported(out, capsys):
+    import msgpack
+    s = {"tables": [{"name": "T", "signals": [{"name": "x", "type": "float32"}], "rows": [[1.5]]}]}
+    spath = os.path.join(out, "s.msgpack")
+    with open(spath, "wb") as f:
+        f.write(msgpack.packb(s))
+    assert main(["write", spath, os.path.join(out, "s.wll")]) == 3
+    assert "float 32" in capsys.readouterr().err
+    assert main(["write", spath, os.path.join(out, "s.mld")]) == 0
+    assert dump(os.path.join(out, "s.mld"))["tables"]["T"]["variables"]["x"]["values"] == [1.5]

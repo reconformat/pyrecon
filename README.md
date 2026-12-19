@@ -47,6 +47,7 @@ recon wall2meld [--compress] [--large] WALL MELD
 recon csv2wall [--auto] [--strip-units] [--delimiter D] [--table T] CSV WALL
 recon csv2meld [--auto] [--strip-units] [--delimiter D] [--table T] [--compress] [--single] CSV MELD
 recon dsres2meld [--no-compress] [--double] [--large] MAT MELD
+recon write SCENARIO OUT           # a recon-spec read/write matrix scenario (exit 3 if not supported)
 ```
 
 `FILE` may be an `http://` or `https://` URL. `CSV` may be `-` for standard input or output.
