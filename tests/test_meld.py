@@ -178,11 +178,11 @@ def testDuplicateTable6(out):
             t.add_signal("time")
             t.add_signal("x")
             t.add_signal("y")
+            t.add_alias("x", of="y")
             meld.finalize()
             t.write("time", [0.0, 1.0, 2.0]);
             t.write("x", [1.0, 0.0, 1.0]);
             t.write("y", [2.0, 3.0, 3.0]);
-            t.add_alias("x", of="y")
             meld.close()
 
 
@@ -196,12 +196,12 @@ def testDuplicateTable7(out):
             t.add_signal("time")
             t.add_signal("x")
             t.add_signal("y")
+            t.add_alias("z", of="y")
+            t.add_alias("z", of="x")
             meld.finalize()
             t.write("time", [0.0, 1.0, 2.0]);
             t.write("x", [1.0, 0.0, 1.0]);
             t.write("y", [2.0, 3.0, 3.0]);
-            t.add_alias("z", of="y")
-            t.add_alias("z", of="x")
             meld.close()
 
 
@@ -215,11 +215,11 @@ def testDuplicateTable8(out):
             t.add_signal("time")
             t.add_signal("x")
             t.add_signal("y")
+            t.add_alias("z", of="a")
             meld.finalize()
             t.write("time", [0.0, 1.0, 2.0]);
             t.write("x", [1.0, 0.0, 1.0]);
             t.write("y", [2.0, 3.0, 3.0]);
-            t.add_alias("z", of="a")
             meld.close()
 
 

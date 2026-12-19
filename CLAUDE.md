@@ -52,19 +52,24 @@ python -m pytest tests/test_meld.py -k testCompressedValidMeld1
 - `recon/serial.py` - serializer classes; `MsgPackSerializer` is the one used.
 - `recon/trans.py` - `wall2meld` and `dsres2meld` converters.
 
-## Format gotchas
+## Format behaviour (follows ../recon-spec/CLARIFICATIONS.md)
 
-- Spec rule: optional keys are **omitted**, never written as `nil` - but this code writes `None`
-  metadata as nil in places. Readers in all implementations should tolerate both.
-- `MeldWriter` hardcodes `single=True`, so every float in a Python-written meld is **float32**
-  regardless of the `single` argument.
-- Meld offset placeholders are a 4-character string (packs to 5 bytes, like a uint32) replaced by
-  an integer later; offsets are effectively limited to uint32 (4 GiB files).
-- `dsres2meld` gets alias signs wrong when the base signal is itself negated in the `.mat` file
-  (it compares the alias sign with the column, not with the base signal). Which variables are hit
-  depends on iteration order, so the committed `tests/fullRobot.mld` (Python 2) and a Python 3
-  rerun are wrong for different variables. Tracked in P4.
-- Test fixtures `tests/fullRobot.mat` / `tests/fullRobot.mld` are also used by `jrecon`; treat
-  them as cross-implementation compatibility fixtures, do not regenerate casually.
+- Writers omit nil and empty optional maps (`fmeta`, `tmeta`, `vmeta`, `als`, `ometa`) and an
+  empty transform; meld headers always carry `comp`. Readers treat absent, nil and `{}` alike,
+  ignore unknown keys, and read `comp` as false unless it is `true`.
+- `MeldWriter` stores float 64 unless `single=True` (data only; the header is always full
+  precision). `dsres2meld` defaults to `single=True`.
+- Transforms: `util.parse_transform` follows the 8.1 grammar exactly and raises ValueError on
+  anything else (writers refuse); readers go through `util.reader_transform`, which warns
+  (`ReconWarning`) and returns the base values untransformed (8.3).
+- `WallReader` stops at a truncated or undecodable entry with a `ReconWarning` and sets
+  `truncated` (section 9). It still rescans the file per column (P5 builds an index).
+- Meld offset placeholders are a 4-character string (5 bytes, like a uint32), so files are limited
+  to 4 GiB (P6). The space a rewritten header no longer uses is zeroed. An offset still holding a
+  placeholder raises `MissingData` on read (6.4).
+- Conformance: `python ../recon-spec/tools/check.py recon dump` must pass every fixture.
+- `tests/fullRobot.mld` was written by the Python 2 implementation, whose `dsres2meld` gave some
+  aliases the wrong sign (273 of 5901 variables); the current converter is verified against DyMat
+  in `tests/test_p4.py`. It is a cross-implementation fixture: do not regenerate it.
 
 The work plan for modernising all implementations is in `../PLAN.md`.

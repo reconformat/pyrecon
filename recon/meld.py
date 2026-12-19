@@ -6,7 +6,7 @@ from typing import IO, Any
 
 from .serial import MsgPackSerializer
 
-from .util import FileArg, write_len, read_len, conv_len, parse_transform
+from .util import FileArg, as_map, conv_len, parse_transform, reader_transform, write_len
 
 DEFSER = MsgPackSerializer
 
@@ -81,11 +81,15 @@ class WriteAfterClose(Exception):
     pass
 
 class MeldWriter(object):
-    def __init__(self, file: FileArg, metadata: dict[str, Any] = {},
+    def __init__(self, file: FileArg, metadata: dict[str, Any] | None = None,
                  compression: bool = False, verbose: bool = False,
                  single: bool = False) -> None:
         """
         This is the constructor for the meld writer.
+
+        Floats are stored as float 64 unless single=True, which stores
+        the data (columns and objects) as float 32.  The header, which
+        holds the metadata, is always written at full precision.
 
         Note: All metadata must be supplied at the time when the meld
         is created.
@@ -104,7 +108,8 @@ class MeldWriter(object):
         self.tables = {} # table name -> MeldTableWriter
         self.objects = {} # object name -> MeldObjectWriter
         self._metadata = metadata
-        self.ser = DEFSER(compress=self.compression, single=True)
+        self.ser = DEFSER(compress=self.compression, single=single)
+        self.hser = DEFSER()  # header: never compressed, never narrowed
 
         # Everything after here is set when finalized
         self.defined = False
@@ -125,11 +130,11 @@ class MeldWriter(object):
         to make sure it is unique across the wall.
         """
         if name in self.tables:
-            raise NameError("Wall already contains a table named "+name)
+            raise NameError("Meld already contains a table named "+name)
         if name in self.objects:
-            raise NameError("Wall already contains an object named "+name)
+            raise NameError("Meld already contains an object named "+name)
 
-    def add_table(self, name: str, metadata: dict[str, Any] = {}) -> MeldTableWriter:
+    def add_table(self, name: str, metadata: dict[str, Any] | None = None) -> MeldTableWriter:
         """
         Method for adding a new table to the meld.
 
@@ -142,7 +147,7 @@ class MeldWriter(object):
         self.tables[name] = table
         return table
 
-    def add_object(self, name: str, metadata: dict[str, Any] = {}) -> MeldObjectWriter:
+    def add_object(self, name: str, metadata: dict[str, Any] | None = None) -> MeldObjectWriter:
         """
         Method for adding a new object to the meld
 
@@ -184,7 +189,7 @@ class MeldWriter(object):
 
         # Header can never be compressed because it cannot
         # grow in size on subsequent rewrites
-        bhead = self.ser.encode_obj(self.header, uncomp=True)
+        bhead = self.hser.encode_obj(self.header)
         blen = len(bhead)
         if self.verbose:
             print("len(bhead) = "+str(blen))
@@ -208,10 +213,11 @@ class MeldWriter(object):
             save = self.fp.tell()
             # Jump back to the start of the file
             self.fp.seek(0)
-            # Rewrite the header
+            # Rewrite the header, and zero what it no longer uses (6.3)
             self.fp.write(MELD_ID)
             write_len(self.fp, blen)
             self.fp.write(bhead)
+            self.fp.write(b"\0" * (self.headlen - blen))
             # Jump back to where we were when this function was called
             self.fp.seek(save)
 
@@ -247,9 +253,12 @@ class MeldWriter(object):
         values in the header in the future (in fact, we almost certainly
         will), but the size and structure of the header cannot change.
         """
-        self.header = {H_TABLES: {},
-                       H_OBJECTS: {},
-                       H_METADATA: self._metadata}
+        if self.defined:
+            raise FinalizedMeld()
+        # Optional keys are omitted rather than written as nil (3.1)
+        self.header = {H_TABLES: {}, H_OBJECTS: {}}
+        if self._metadata:
+            self.header[H_METADATA] = self._metadata
         for tname in self.tables:
             table = self.tables[tname]
             index = {} # var name -> header info
@@ -261,14 +270,17 @@ class MeldWriter(object):
                                 V_LENGTH: V_INDHOLD}
                 if V_TRANS in table.aliases[alias]:
                     index[alias][V_TRANS] = table.aliases[alias][V_TRANS]
-            self.header[H_TABLES][tname] = {T_VARIABLES: table.variables,
-                                            T_INDICES: index,
-                                            T_METADATA: table._metadata,
-                                            T_VMETADATA: table._vmd}
+            theader = {T_VARIABLES: table.variables, T_INDICES: index}
+            if table._metadata:
+                theader[T_METADATA] = table._metadata
+            if table._vmd:
+                theader[T_VMETADATA] = table._vmd
+            self.header[H_TABLES][tname] = theader
         for oname in self.objects:
-            self.header[H_OBJECTS][oname] = {V_INDEX: V_INDHOLD,
-                                             V_LENGTH: V_INDHOLD,
-                                             O_METADATA: self.objects[oname]}
+            oheader = {V_INDEX: V_INDHOLD, V_LENGTH: V_INDHOLD}
+            if self.objects[oname]:
+                oheader[O_METADATA] = self.objects[oname]
+            self.header[H_OBJECTS][oname] = oheader
 
         self.header[H_COMP] = self.compression
 
@@ -281,28 +293,30 @@ class MeldWriter(object):
         """
         if self.closed:
             return # This can happen if explicitly close in combination with "with"
-        self._write_header()
         if not self.defined:
             self.finalize()
+        # Rewrite the header with every offset known so far.  Anything not
+        # written keeps its placeholder, which readers treat as missing (6.4).
+        self._write_header()
+        self.closed = True
+        if self.shouldClose:
+            self.fp.close()
         missing = []
         for table in self.tables:
             for signal in self.tables[table].signals:
                 if self._signal_header(table, signal)[V_INDEX]==V_INDHOLD:
-                    missing.append(signal)
+                    missing.append(table+"."+signal)
         for obj in self.objects:
             if self._object_header(obj)[V_INDEX]==V_INDHOLD:
-                missing.append(name)
+                missing.append(obj)
         if len(missing)>0:
             raise MissingData("Data not written for: "+str(missing))
-        self.closed = True
-        if self.shouldClose:
-            self.fp.close()
 
 class MeldTableWriter(object):
     """
     This class is used to write tables to a meld
     """
-    def __init__(self, writer, name, metadata={}):
+    def __init__(self, writer, name, metadata=None):
         """
         Initialized by MeldWriter with information about
         this particular table.
@@ -316,6 +330,7 @@ class MeldTableWriter(object):
         self._metadata = metadata
         self._vmd = {} # signal -> metadata
         self._vtypes = {} # signal -> type
+        self._rows = None # length of the first column written
 
     def _check_name(self, name):
         """
@@ -355,6 +370,8 @@ class MeldTableWriter(object):
         Note: All metadata must be supplied at the time the alias
         is added.
         """
+        if self.writer.defined:
+            raise FinalizedMeld()
         self._check_name(alias)
         if not of in self.signals:
             raise NameError("Alias "+alias+" refers to non-existant signal "+of)
@@ -370,10 +387,8 @@ class MeldTableWriter(object):
         self.alias_map[of].append(alias)
 
         # Process any transformation associated with this alias
-        if transform!=None:
-            if parse_transform(transform)==None:
-                raise ValueError("Transform '"+str(transform)+ \
-                                     "' could not be parsed")
+        # Raises ValueError for an invalid transform; "" means none (8.1.4)
+        if parse_transform(transform) is not None:
             self.aliases[alias][V_TRANS] = transform
 
         # If metadata was supplied, associated it with the alias name
@@ -393,7 +408,12 @@ class MeldTableWriter(object):
         if not type(data)==list:
             raise ValueError("Data for signal "+sig+" must be a list")
 
-        # TODO: Make sure it is the correct size (matches any previous)
+        # Every column of a table has the same length (5.3.4)
+        if self._rows is None:
+            self._rows = len(data)
+        elif len(data) != self._rows:
+            raise ValueError("Signal %s has %d values but table %s has %d rows"
+                             % (sig, len(data), self.name, self._rows))
         if sig in self._vtypes:
             for val in data:
                 if type(val)!=self._vtypes[sig]:
@@ -474,20 +494,25 @@ class MeldReader(object):
         self.ser = DEFSER(compress=False)
 
         lead = self.fp.read(len(MELD_ID)+4)
-        
-        file_id = lead[:-4]
+
+        file_id = lead[:len(MELD_ID)]
         if file_id != MELD_ID:
             raise IOError("File is not a Meld file")
+        if len(lead) != len(MELD_ID)+4:
+            raise IOError("Meld file ends inside its header")
 
         blen = conv_len(lead[-4:])
         self.headlen = blen
         self.header = self.ser.decode_obj(self.fp, length=blen)
-        self.metadata = self.header[H_METADATA]
-        self.compression = self.header[H_COMP]
+        # Optional keys: absent, nil and {} are the same (3.3), and comp
+        # is false unless it is true (7.1)
+        self.metadata = as_map(self.header.get(H_METADATA))
+        self._tables = as_map(self.header.get(H_TABLES))
+        self._objects = as_map(self.header.get(H_OBJECTS))
+        self.compression = self.header.get(H_COMP) is True
         self.ser = DEFSER(compress=self.compression)
         if self.verbose:
             print("Compression: "+str(self.compression))
-        if self.verbose:
             print("Header = "+str(self.header))
 
     def __enter__(self) -> MeldReader:
@@ -498,30 +523,10 @@ class MeldReader(object):
 
     def asJSON(self, fp: IO[str]) -> None:
         """
-        This function outputs the wall file in a JSON like
-        format (to conform to the format discussed in the
-        documentation)
+        Write the file as canonical JSON (see recon.dump).
         """
-        import json
-        json.dump(self.header, fp, indent=4)
-        for tabname in self.tables():
-            tab = self.read_table(tabname)
-            render = {}
-            render["name"] = tabname
-            render["metadata"] = tab.metadata
-            render["vmetadata"] = tab.var_metadata
-            sigs = {}
-            for sig in tab.signals():
-                sigs[sig] = tab.data(sig)
-            render["signals"] = sigs
-            json.dump(render, fp, indent=4)
-        for objname in self.objects():
-            obj = self.read_object(objname)
-            render = {}
-            render["name"] = objname
-            render["fields"] = obj.data
-            render["metadata"] = obj.metadata
-            json.dump(render, fp, indent=4)
+        from .dump import _dump_meld_reader, write_json
+        write_json(_dump_meld_reader(self), fp)
 
     def report(self) -> dict[str, Any]:
         """
@@ -531,17 +536,15 @@ class MeldReader(object):
         """
         ret = {}
         ret["header"] = self.headlen
-        
+
         for table in self.tables():
-            signals = list(self.header[H_TABLES][table][T_INDICES].keys())
+            indices = self._tables[table][T_INDICES]
             signal_map = {}
-            tl = 0
-            for signal in signals:
-                ind = self.header[H_TABLES][table][T_INDICES][signal][V_INDEX]
-                blen = self.header[H_TABLES][table][T_INDICES][signal][V_LENGTH]
+            for signal, off in indices.items():
+                ind = off[V_INDEX]
+                blen = off[V_LENGTH]
                 if not ind in signal_map:
                     signal_map[ind] = [blen]
-                    tl += blen
                 signal_map[ind].append(signal)
             ret[table] = signal_map
         return ret
@@ -550,33 +553,42 @@ class MeldReader(object):
         """
         List of tables in this meld
         """
-        return list(self.header[H_TABLES].keys())
+        return list(self._tables.keys())
 
     def objects(self) -> list[str]:
         """
         List of objects in this meld
         """
-        return list(self.header[H_OBJECTS].keys())
+        return list(self._objects.keys())
+
     def read_table(self, table: str) -> MeldTableReader:
         """
         Reads a table from the meld
         """
-        if not table in self.tables():
-            raise NameError("No table named "+table+" found");
+        if not table in self._tables:
+            raise NameError("No table named "+table+" found")
         return MeldTableReader(self, table)
+
+    def _block(self, off, what):
+        """Read and decode the block an {i, l} entry points at."""
+        ind = off.get(V_INDEX)
+        blen = off.get(V_LENGTH)
+        if (not isinstance(ind, int) or isinstance(ind, bool)
+                or not isinstance(blen, int) or isinstance(blen, bool)):
+            # A placeholder left by a writer that never wrote this data (6.4)
+            raise MissingData("No data was written for "+what)
+        self.fp.seek(ind)
+        return self.ser.decode_obj(self.fp, blen)
 
     def read_object(self, objname: str) -> MeldObjectReader:
         """
         Reads an object from the meld
         """
-        if not objname in self.objects():
-            raise NameError("No object named "+table+" found");
-        ind = self.header[H_OBJECTS][objname][V_INDEX]
-        blen = self.header[H_OBJECTS][objname][V_LENGTH]
-        metadata = self.header[H_OBJECTS][objname][O_METADATA]
-        self.fp.seek(ind)
-        data = self.ser.decode_obj(self.fp, blen)
-        return MeldObjectReader(data, metadata)
+        if not objname in self._objects:
+            raise NameError("No object named "+objname+" found")
+        off = self._objects[objname]
+        data = self._block(off, "object "+objname)
+        return MeldObjectReader(data, as_map(off.get(O_METADATA)))
 
     def close(self) -> None:
         if self.shouldClose:
@@ -592,15 +604,15 @@ class MeldTableReader(object):
         """
         self.reader = reader
         self.table = table
-        self.indices = self.reader.header[H_TABLES][table][T_INDICES]
-        self.signames = self.reader.header[H_TABLES][table][T_VARIABLES]
-        self.metadata = self.reader.header[H_TABLES][table][T_METADATA]
-        self.var_metadata = self.reader.header[H_TABLES][table][T_VMETADATA]
-
+        theader = reader._tables[table]
+        self.indices = theader[T_INDICES]
+        self.signames = theader[T_VARIABLES]
+        self.metadata = as_map(theader.get(T_METADATA))
+        self.var_metadata = as_map(theader.get(T_VMETADATA))
 
     def signals(self) -> list[str]:
         """
-        Signals in this table.
+        Variables in this table (a meld does not distinguish aliases).
         """
         return self.signames
 
@@ -611,16 +623,12 @@ class MeldTableReader(object):
         if not signal in self.indices:
             raise NameError("No signal named "+str(signal)+\
                                 " found in table "+str(self.table))
-        ind = self.indices[signal][V_INDEX]
-        blen = self.indices[signal][V_LENGTH]
-        trans = parse_transform(self.indices[signal].get(V_TRANS, None))
-        self.reader.fp.seek(ind)
-        data = self.reader.ser.decode_vec(self.reader.fp, blen)
-
-        if trans==None:
+        off = self.indices[signal]
+        trans = reader_transform(off.get(V_TRANS), signal)
+        data = self.reader._block(off, "%s in table %s" % (signal, self.table))
+        if trans is None:
             return data
-        else:
-            return trans.apply(data)
+        return trans.apply(data)
 
 class MeldObjectReader(object):
     """
