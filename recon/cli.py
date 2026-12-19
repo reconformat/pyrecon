@@ -62,12 +62,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("wall")
     p.add_argument("meld")
     p.add_argument("--compress", action="store_true", help="bz2-compress the meld's blocks")
+    p.add_argument("--large", action="store_true", default=None,
+                   help="reserve 64-bit offsets (automatic for sources of 2 GiB or more)")
 
     p = sub.add_parser("dsres2meld", help="convert a Dymola .mat result file to a meld file")
     p.add_argument("mat")
     p.add_argument("meld")
     p.add_argument("--no-compress", action="store_true")
     p.add_argument("--double", action="store_true", help="store floats as float64")
+    p.add_argument("--large", action="store_true", default=None,
+                   help="reserve 64-bit offsets (automatic for sources of 2 GiB or more)")
     p.add_argument("-v", "--verbose", action="store_true")
 
     args = parser.parse_args(argv)
@@ -80,13 +84,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "wall2meld":
         from .trans import wall2meld
-        wall2meld(args.wall, args.meld, compression=args.compress)
+        wall2meld(args.wall, args.meld, compression=args.compress, large=args.large)
         return 0
     if args.command == "dsres2meld":
         try:
             from .trans import dsres2meld
             dsres2meld(args.mat, args.meld, verbose=args.verbose,
-                       compression=not args.no_compress, single=not args.double)
+                       compression=not args.no_compress, single=not args.double,
+                       large=args.large)
         except ImportError as e:
             parser.exit(2, "dsres2meld needs the dsres extra "
                            "(pip install 'pyrecon[dsres]'): %s\n" % (e,))

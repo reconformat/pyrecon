@@ -469,21 +469,24 @@ class WallReader(object):
         rows = {name: [] for name in self._tables}
         width = {name: len(t[T_SIGNALS]) for name, t in self._tables.items()}
         fields = {name: {} for name in self._objects}
-        self.fp.seek(self.start)
-        data = memoryview(self.fp.read())
+        fp = self.fp
+        end = fp.seek(0, os.SEEK_END) - self.start
+        fp.seek(self.start)
         unpack = msgpack.unpackb
-        pos, end = 0, len(data)
+        pos = 0
+        # Entry by entry (the file object buffers), so the raw bytes of a
+        # large wall are never all in memory at once.
         while pos < end:
             if end - pos < 4:
                 self._stop(self.start + pos, "ends inside an entry length")
                 break
-            rowlen = int.from_bytes(data[pos:pos + 4], "big")
+            rowlen = int.from_bytes(fp.read(4), "big")
             if rowlen > end - pos - 4:
                 self._stop(self.start + pos, "ends inside an entry (%d bytes declared, %d left)"
                            % (rowlen, end - pos - 4))
                 break
             try:
-                entry = unpack(data[pos + 4:pos + 4 + rowlen], raw=False,
+                entry = unpack(fp.read(rowlen), raw=False,
                                strict_map_key=False, unicode_errors="replace")
             except ValueError as e:
                 self._stop(self.start + pos, "has an entry that cannot be decoded (%s)" % (e,))

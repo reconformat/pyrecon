@@ -1,17 +1,38 @@
 from __future__ import annotations
 
+import os
+
 from .util import FileArg
+
+# Converters reserve room for 64-bit offsets (MeldWriter large=True) when the
+# source is at least this big: a meld is about the size of its source, and
+# the margin covers per-block overhead.  The cost is 4 bytes per offset.
+LARGE_SOURCE = 2**31
+
+
+def _size(f: FileArg) -> int:
+    if isinstance(f, (str, os.PathLike)):
+        return os.path.getsize(f)
+    pos = f.tell()
+    f.seek(0, os.SEEK_END)
+    size = f.tell()
+    f.seek(pos)
+    return size
 from .wall import WallReader, WallWriter
 from .meld import MeldReader, MeldWriter
 
-def wall2meld(wfp: FileArg, mfp: FileArg, compression: bool = False) -> None:
+def wall2meld(wfp: FileArg, mfp: FileArg, compression: bool = False,
+              large: bool | None = None) -> None:
     """
     This function reads a wall file in and converts it to a
     meld file.  With compression=True every block of the meld is
-    bz2-compressed.
+    bz2-compressed.  large (see MeldWriter) defaults to True for walls of
+    2 GiB or more.
     """
+    if large is None:
+        large = _size(wfp) >= LARGE_SOURCE
     wall = WallReader(wfp)
-    meld = MeldWriter(mfp, metadata=wall.metadata, compression=compression)
+    meld = MeldWriter(mfp, metadata=wall.metadata, compression=compression, large=large)
 
     objects = {}
     tables = {}
@@ -59,7 +80,8 @@ def wall2meld(wfp: FileArg, mfp: FileArg, compression: bool = False) -> None:
     wall.close()
 
 def dsres2meld(df: str, mfp: FileArg, verbose: bool = False,
-               compression: bool = True, single: bool = True) -> None:
+               compression: bool = True, single: bool = True,
+               large: bool | None = None) -> None:
     """
     This function reads in a file in 'dsres' format and then writes it
     back out in meld format.  Note there is a dependency in this code
@@ -70,7 +92,9 @@ def dsres2meld(df: str, mfp: FileArg, verbose: bool = False,
     # Read dsres file
     mf = DyMatFile(df)
     # Open a meld file to write to
-    meld = MeldWriter(mfp, compression=compression, single=single)
+    if large is None:
+        large = _size(df) >= LARGE_SOURCE
+    meld = MeldWriter(mfp, compression=compression, single=single, large=large)
 
     # Initialize a couple of internal data structures
     tables = {}
