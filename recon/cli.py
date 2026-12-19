@@ -3,10 +3,14 @@ The ``recon`` command line tool.
 
     recon info FILE...          summary of tables, variables and objects
     recon dump FILE             canonical JSON of the whole file
+    recon tocsv FILE CSV        one table as CSV
+    recon wall2meld WALL MELD   convert a wall to a meld
+    recon csv2wall CSV WALL     convert CSV to a wall
+    recon csv2meld CSV MELD     convert CSV to a meld
+    recon dsres2meld MAT MELD   convert a Dymola result file (needs the dsres extra)
 
 FILE may be an http:// or https:// URL; a meld is then read with Range requests.
-    recon wall2meld WALL MELD   convert a wall to a meld
-    recon dsres2meld MAT MELD   convert a Dymola result file (needs the dsres extra)
+CSV may be "-" for standard input or output.
 """
 from __future__ import annotations
 
@@ -71,6 +75,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--large", action="store_true", default=None,
                    help="reserve 64-bit offsets (automatic for sources of 2 GiB or more)")
 
+    p = sub.add_parser("tocsv", help="write one table of a wall or meld as CSV")
+    p.add_argument("file")
+    p.add_argument("csv", help='output file, or "-" for standard output')
+    p.add_argument("--table", help="table to write (needed when there is more than one)")
+    p.add_argument("--variables", help="comma-separated variables, in order (default: all)")
+
+    for name, target in (("csv2wall", "wall"), ("csv2meld", "meld")):
+        p = sub.add_parser(name, help="convert a CSV file (header row first) to a %s" % target)
+        p.add_argument("csv", help='input file, or "-" for standard input')
+        p.add_argument(target)
+        p.add_argument("--table", default="csv", help="table name (default: csv)")
+        p.add_argument("--auto", action="store_true",
+                       help="keep integers, true/false and text (default: every cell is a float)")
+        p.add_argument("--strip-units", action="store_true",
+                       help='drop a trailing "[unit]" from column headings')
+        p.add_argument("--delimiter", default=",")
+        if target == "meld":
+            p.add_argument("--compress", action="store_true")
+            p.add_argument("--single", action="store_true", help="store floats as float32")
+
     p = sub.add_parser("dsres2meld", help="convert a Dymola .mat result file to a meld file")
     p.add_argument("mat")
     p.add_argument("meld")
@@ -91,6 +115,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "wall2meld":
         from .trans import wall2meld
         wall2meld(args.wall, args.meld, compression=args.compress, large=args.large)
+        return 0
+    if args.command == "tocsv":
+        from .csvio import to_csv
+        fp, close = open_input(args.file)
+        try:
+            reader = WallReader(fp) if detect_format(fp) == "wall" else MeldReader(fp)
+            variables = args.variables.split(",") if args.variables else None
+            if args.csv == "-" and hasattr(sys.stdout, "reconfigure"):
+                sys.stdout.reconfigure(encoding="utf-8")
+            to_csv(reader, args.csv, table=args.table, variables=variables)
+        finally:
+            if close:
+                fp.close()
+        return 0
+    if args.command in ("csv2wall", "csv2meld"):
+        from . import csvio
+        options = dict(table=args.table, delimiter=args.delimiter,
+                       value=csvio.auto_value if args.auto else float,
+                       header=csvio.strip_units if args.strip_units else str)
+        if args.command == "csv2wall":
+            csvio.csv2wall(args.csv, args.wall, **options)
+        else:
+            csvio.csv2meld(args.csv, args.meld, compression=args.compress,
+                           single=args.single, **options)
         return 0
     if args.command == "dsres2meld":
         try:

@@ -31,7 +31,7 @@ python -m pytest --cov                             # with coverage
 python -m pytest tests/test_meld.py -k testCompressedValidMeld1
 ```
 
-`recon info|dump|wall2meld|dsres2meld` is the CLI. `recon dump` prints the canonical JSON
+`recon info|dump|tocsv|wall2meld|csv2wall|csv2meld|dsres2meld` is the CLI. `recon dump` prints the canonical JSON
 (`recon/dump.py`) that recon-spec's conformance fixtures use for `expected.json`.
 
 ## Architecture
@@ -57,6 +57,11 @@ python -m pytest tests/test_meld.py -k testCompressedValidMeld1
   a server that ignores Range (200) is handled by keeping the body. `open_input` makes readers,
   `dump` and the CLI accept `http(s)://` URLs; a wall URL is downloaded whole.
   `tests/test_remote.py` runs an in-process Range server and counts requests.
+- `recon/csvio.py` - `csv2wall` (streams rows), `csv2meld` (reads all, writes columns) and
+  `to_csv` (one table of an open wall or meld; aliases transformed). Table name `csv` and
+  float cells by default, as in jrecon; `auto_value` keeps int/bool/text, empty cells are nil,
+  `strip_units` drops a trailing `[unit]`. Floats are written with `repr`, so CSV round trips
+  exactly. `tests/CoupledClutches.txt` is jrecon's tab-separated CSV sample.
 
 ## Format behaviour (follows ../recon-spec/CLARIFICATIONS.md)
 
