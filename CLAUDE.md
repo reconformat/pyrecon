@@ -29,6 +29,15 @@ must stay byte-compatible with the spec.
   setup are in `docs/RELEASING.md`. User docs: `README.md` (usage) and `docs/API.md`; keep them in
   step with the code (`tests/test_api.py`). The PyPI project `pyrecon` (0.3.0) is this project's
   Python 2 release.
+  The one-time setup, not done yet: an owner of `pyrecon` on PyPI adds the trusted publisher
+  `reconformat/pyrecon`, workflow `release.yml`, environment `pypi`. After that, `git tag v0.4.0`
+  and pushing it releases 0.4.0. `CHANGELOG.md` headings are `## X.Y.Z` with no date, because
+  release.yml takes the notes from the exact heading.
+- Licence: MIT. LICENSE.md lists "Copyright (c) 2013 Michael M. Tiller" (keep it exactly as it is)
+  and "Copyright (c) 2026 CAE Tech Limited". New source files start with
+  `# SPDX-License-Identifier: MIT` and `# Copyright (c) 2026 CAE Tech Limited`. Files ported from
+  the 2013 code (wall, meld, trans, util, serial, and tests test_wall, test_meld, test_trans) have
+  no header and are covered by LICENSE.md.
 - `benchmarks/read.py FILE` times reading every variable of a wall or meld.
 
 ## Commands

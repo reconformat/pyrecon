@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 CAE Tech Limited
 """P8: CSV import and export."""
 import io
 import os

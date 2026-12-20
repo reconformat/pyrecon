@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 CAE Tech Limited
 """
 Writer and reader behaviour required by recon-spec CLARIFICATIONS.md, and
 regressions for the bugs fixed with it.

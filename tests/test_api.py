@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 CAE Tech Limited
 """The public API: everything README.md and docs/API.md show."""
 import os
 

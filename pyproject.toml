@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE.md"]
 requires-python = ">=3.10"
-authors = [{ name = "Michael Tiller" }, { name = "Peter Harman" }]
+authors = [{ name = "Michael M. Tiller" }, { name = "CAE Tech Limited" }]
 keywords = ["simulation", "results", "msgpack", "modelica", "time series"]
 classifiers = [
     "Development Status :: 4 - Beta",

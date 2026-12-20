@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 CAE Tech Limited
 """
 Meld codecs and filters (recon-spec CLARIFICATIONS.md section 7): gzip and bzip2 blocks, the
 shuffle filter, and codecs or filters a reader does not know.

@@ -175,4 +175,19 @@ capacity.  The meld format is designed for this use case.
 
 The specification for both formats is in [reconformat/recon-spec](https://github.com/reconformat/recon-spec).
 
+# Licence
 
+pyrecon is released under the [MIT licence](LICENSE.md).
+
+- Copyright (c) 2013 Michael M. Tiller: the original formats and implementation.
+- Copyright (c) 2026 CAE Tech Limited: the Python 3 port and later work.
+
+Runtime dependencies, all installed from PyPI under their own licences:
+
+| Package | Needed for | Licence |
+|---|---|---|
+| [msgpack](https://pypi.org/project/msgpack/) | always | Apache-2.0 |
+| [numpy](https://pypi.org/project/numpy/) | the `numpy` and `dsres` extras | BSD-3-Clause |
+| [DyMat](https://pypi.org/project/DyMat/) and [scipy](https://pypi.org/project/scipy/) | the `dsres` extra (`dsres2meld`) | BSD (DyMat), BSD-3-Clause (scipy) |
+
+pyrecon bundles no third-party code.
