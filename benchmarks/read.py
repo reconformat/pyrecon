@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 CAE Tech Limited
 """
 Time reading every variable of a wall or meld (path or URL).
 

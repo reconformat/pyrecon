@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 CAE Tech Limited
 """
 Writing a recon-spec matrix scenario (recon-spec matrix/README.md): ``recon write``.
 

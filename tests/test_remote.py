@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 CAE Tech Limited
 """P7: reading melds (and walls) over HTTP from an in-process server."""
 import http.server
 import os

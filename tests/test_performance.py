@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 CAE Tech Limited
 """P5: the wall is read once, numpy output, transform fast paths."""
 import io
 import os

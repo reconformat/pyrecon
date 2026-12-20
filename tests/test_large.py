@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 CAE Tech Limited
 """P6: melds with offsets beyond 4 GiB, using a sparse in-memory file."""
 import io
 import os
